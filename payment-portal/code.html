@@ -357,7 +357,7 @@
 <span class="text-xs text-slate-500 block mt-0.5" id="summary-hostel-block">-</span>
 </div>
 </div>
-<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4">
+<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 pt-4">
 <div>
 <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider block">Rental period</span>
 <span class="text-sm font-semibold text-slate-800" id="summary-period">-</span>
@@ -370,6 +370,22 @@
 <span class="text-xs font-semibold text-slate-500 uppercase tracking-wider block">Amount due</span>
 <span class="text-xl sm:text-2xl font-black text-teal-800" id="summary-amount-mwk">MWK 0.00</span>
 </div>
+<div>
+<span class="text-xs font-semibold text-slate-500 uppercase tracking-wider block">Monthly rent</span>
+<span class="text-sm font-semibold text-slate-800" id="summary-monthly-rent">MWK 0.00</span>
+</div>
+<div>
+<span class="text-xs font-semibold text-slate-500 uppercase tracking-wider block">Paid this period</span>
+<span class="text-sm font-semibold text-slate-800" id="summary-paid-period">MWK 0.00</span>
+</div>
+</div>
+<div class="mt-5 border-t border-slate-200 pt-4">
+<h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Rental periods</h3>
+<div class="mt-2 overflow-x-auto" id="rental-schedule"></div>
+</div>
+<div class="mt-4 border-t border-slate-200 pt-4">
+<h3 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Payment history</h3>
+<div class="mt-2 overflow-x-auto" id="rental-payment-history"></div>
 </div>
 </article>
 </section>
@@ -391,8 +407,9 @@
 <div class="payment-amount-field">
 <label for="payment-amount-input">Amount to pay</label>
 <input id="payment-amount-input" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Enter amount" disabled aria-describedby="payment-amount-hint payment-amount-error"/>
-<p class="text-[11px] text-slate-400 mt-1" id="payment-amount-hint">You can pay part or all of your outstanding balance.</p>
+<p class="text-[11px] text-slate-400 mt-1" id="payment-amount-hint">Choose an amount to pay part or all of your balance, or pay rent in advance.</p>
 <p class="payment-amount-error" id="payment-amount-error" role="alert"></p>
+<div class="mt-3 whitespace-pre-line break-words rounded-lg bg-slate-800 p-3 text-xs text-slate-200" id="payment-allocation-summary" aria-live="polite">Enter an amount to preview how it will be applied to your rent periods.</div>
 </div>
 </div>
 <div class="shrink-0 flex flex-col items-stretch md:items-end gap-2">
@@ -466,6 +483,10 @@
 <p class="print-only text-[10px] text-gray-500 mt-4 border-t pt-2">
         This is a system generated receipt verified via PayChangu Malawi. Valid for room key issuance and warden check-in.
       </p>
+<div class="mt-4 border-t border-emerald-200 pt-3 text-xs text-emerald-950">
+<h5 class="font-bold">Rental periods covered</h5>
+<ul id="receipt-allocations" class="mt-1 list-disc pl-5"></ul>
+</div>
 </section>
 <!-- END: Printable Success Receipt -->
 <!-- BEGIN: Footer Section (Thin Divider, Left Legal & Right Security) -->
@@ -519,6 +540,9 @@
       let activeStudent = null;
       let pollingTimer = null;
       let pollCount = 0;
+      let quoteTimer = null;
+      let quoteSequence = 0;
+      let latestQuote = null;
 
       // --- 2. DOM ELEMENT SELECTORS ---
       const els = {
@@ -543,7 +567,11 @@
         summaryBlock: document.getElementById('summary-hostel-block'),
         summaryPeriod: document.getElementById('summary-period'),
         summaryAmount: document.getElementById('summary-amount-mwk'),
+        summaryMonthlyRent: document.getElementById('summary-monthly-rent'),
+        summaryPaidPeriod: document.getElementById('summary-paid-period'),
         summaryStatus: document.getElementById('summary-status-pill'),
+        rentalSchedule: document.getElementById('rental-schedule'),
+        rentalPaymentHistory: document.getElementById('rental-payment-history'),
 
         // Payment Block
         btnPayNow: document.getElementById('btn-pay-now'),
@@ -556,6 +584,7 @@
         paymentErrorMsg: document.getElementById('payment-error-message'),
         paymentAmountInput: document.getElementById('payment-amount-input'),
         paymentAmountError: document.getElementById('payment-amount-error'),
+        paymentAllocationSummary: document.getElementById('payment-allocation-summary'),
 
         // Receipt
         receiptContainer: document.getElementById('receipt-container'),
@@ -564,6 +593,7 @@
         receiptRoom: document.getElementById('receipt-room'),
         receiptAmount: document.getElementById('receipt-amount'),
         receiptTimestamp: document.getElementById('receipt-timestamp'),
+        receiptAllocations: document.getElementById('receipt-allocations'),
         btnPrintReceipt: document.getElementById('btn-print-receipt'),
 
         // General
@@ -644,6 +674,10 @@
             els.paymentAmountInput.value = '';
             els.paymentAmountInput.removeAttribute('max');
             els.paymentAmountError.textContent = '';
+            els.paymentAllocationSummary.textContent = 'Enter an amount to preview how it will be applied to your rent periods.';
+            els.rentalSchedule.replaceChildren();
+            els.rentalPaymentHistory.replaceChildren();
+            latestQuote = null;
             els.paymentSpinner.classList.add('hidden');
             els.payBtnLabel.textContent = 'Pay with PayChangu';
             els.paymentStatusBox.classList.add('hidden');
@@ -681,8 +715,12 @@
             els.summaryBlock.textContent = activeStudent.hostelBlock;
             els.summaryPeriod.textContent = activeStudent.period;
             els.summaryAmount.textContent = formatMWK(activeStudent.balanceMWK);
-            els.summaryStatus.textContent = 'Payment due';
-            els.summaryStatus.className = 'inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-amber-100 text-amber-800 mt-1';
+            els.summaryMonthlyRent.textContent = formatMWK(activeStudent.monthlyRent);
+            els.summaryPaidPeriod.textContent = formatMWK(activeStudent.amountPaid);
+            els.summaryStatus.textContent = activeStudent.balanceMWK > 0 ? 'Balance due' : 'Current period paid';
+            els.summaryStatus.className = `inline-flex items-center px-2 py-0.5 rounded text-xs font-bold mt-1 ${activeStudent.balanceMWK > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`;
+            renderRentalSchedule(activeStudent.schedule || []);
+            renderPaymentHistory(activeStudent.paymentHistory || []);
 
             els.summaryPlaceholder.classList.add('hidden');
             els.summaryCard.classList.remove('hidden');
@@ -690,15 +728,17 @@
             // Enable PayChangu panel
             els.btnPayNow.disabled = false;
             els.paymentAmountInput.disabled = false;
-            els.paymentAmountInput.max = String(activeStudent.balanceMWK);
-            els.paymentAmountInput.value = Number(activeStudent.balanceMWK).toFixed(2);
+            els.paymentAmountInput.removeAttribute('max');
+            els.paymentAmountInput.value = Number(activeStudent.balanceMWK > 0 ? activeStudent.balanceMWK : activeStudent.monthlyRent).toFixed(2);
             els.paymentAmountError.textContent = '';
             els.payBtnLabel.textContent = `Pay ${formatMWK(activeStudent.balanceMWK)} with PayChangu`;
             els.paymentStatusBox.classList.add('hidden');
             els.paymentErrorBox.classList.add('hidden');
             els.receiptContainer.classList.add('hidden');
+            latestQuote = null;
+            refreshPaymentQuote();
 
-            announceForScreenReaders(`Tenant matched for ${activeStudent.name}. Outstanding rent balance is ${activeStudent.balanceMWK} MWK.`);
+            announceForScreenReaders(`Tenant matched for ${activeStudent.name}. Outstanding balance is ${activeStudent.balanceMWK} MWK. You may pay rent in advance.`);
             break;
 
           case STATES.NO_MATCH:
@@ -794,7 +834,11 @@
             els.summaryRoom.textContent = paidStudent.room || '-';
             els.summaryBlock.textContent = paidStudent.hostelBlock || '-';
             els.summaryPeriod.textContent = paidStudent.period || payload.period || '-';
-            els.summaryAmount.textContent = formatMWK(Number(payload.amount || paidStudent.balanceMWK));
+            els.summaryAmount.textContent = formatMWK(Number(paidStudent.balanceMWK || 0));
+            els.summaryMonthlyRent.textContent = formatMWK(Number(paidStudent.monthlyRent || 0));
+            els.summaryPaidPeriod.textContent = formatMWK(Number(paidStudent.amountPaid || 0));
+            renderRentalSchedule(paidStudent.schedule || []);
+            renderPaymentHistory(paidStudent.paymentHistory || []);
             const receiptId = payload.reference || sessionStorage.getItem('payment_reference') || 'Payment confirmed';
 
             els.receiptRef.textContent = receiptId;
@@ -802,12 +846,18 @@
             els.receiptRoom.textContent = paidStudent.room;
             els.receiptAmount.textContent = formatMWK(Number(payload.amount || paidStudent.balanceMWK));
             els.receiptTimestamp.textContent = new Date().toLocaleString('en-GB');
+            const allocationItems = (payload.allocations || []).map(allocation => {
+              const item = document.createElement('li');
+              item.textContent = `${allocation.period}: ${formatMWK(Number(allocation.amount))}`;
+              return item;
+            });
+            els.receiptAllocations.replaceChildren(...allocationItems);
 
             els.receiptContainer.classList.remove('hidden');
             els.summaryCard.classList.remove('hidden');
             els.summaryPlaceholder.classList.add('hidden');
-            els.summaryStatus.textContent = 'Paid';
-            els.summaryStatus.className = 'inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 mt-1';
+            els.summaryStatus.textContent = Number(paidStudent.balanceMWK || 0) > 0 ? 'Payment received · balance remains' : 'Paid through current period';
+            els.summaryStatus.className = `inline-flex items-center px-2 py-0.5 rounded text-xs font-bold mt-1 ${Number(paidStudent.balanceMWK || 0) > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`;
             announceForScreenReaders('Payment successful! Rental clearance receipt has been generated.');
             break;
 
@@ -861,7 +911,7 @@
           if (response.ok && data.error && !data.student) return transitionTo(STATES.NO_MATCH);
           if (!response.ok || !data.student || !data.rental || !data.lookup_token) throw new Error(data.error || (response.status === 404 ? 'The rental payment service could not be found. Check the payment page API URL.' : 'We could not retrieve your rental account.'));
           sessionStorage.setItem('lookup_token', data.lookup_token);
-          const student = { name: data.student.display_name, regNumber: data.student.student_number, hostelBlock: data.student.hostel, room: data.student.room, period: data.rental.period, balanceMWK: Number(data.rental.outstanding_balance), currency: data.rental.currency };
+          const student = { name: data.student.display_name, regNumber: data.student.student_number, hostelBlock: data.student.hostel, room: data.student.room, period: data.rental.period, balanceMWK: Number(data.rental.outstanding_balance), monthlyRent: Number(data.rental.monthly_rent), amountPaid: Number(data.rental.amount_paid), currency: data.rental.currency, schedule: data.rental.schedule || [], paymentHistory: data.payment_history || [] };
           sessionStorage.setItem('payment_student', JSON.stringify(student));
           transitionTo(STATES.STUDENT_FOUND, { student });
         } catch (error) {
@@ -870,15 +920,81 @@
       }
 
       // PayChangu Checkout Initiation & Polling
+      function renderRentalSchedule(schedule) {
+        const table = document.createElement('table');
+        table.className = 'min-w-full text-left text-xs';
+        table.innerHTML = '<thead><tr class="text-slate-500"><th class="py-2 pr-3">Period</th><th class="py-2 pr-3">Rent</th><th class="py-2 pr-3">Paid</th><th class="py-2 pr-3">Balance</th><th class="py-2">Status</th></tr></thead>';
+        const body = document.createElement('tbody');
+        for (const item of schedule) {
+          const row = document.createElement('tr'); row.className = 'border-t border-slate-200';
+          for (const value of [item.period, formatMWK(Number(item.rent)), formatMWK(Number(item.paid)), formatMWK(Number(item.balance)), String(item.status).replaceAll('_', ' ').toLowerCase()]) {
+            const cell = document.createElement('td'); cell.className = 'py-2 pr-3'; cell.textContent = value; row.appendChild(cell);
+          }
+          body.appendChild(row);
+        }
+        table.appendChild(body); els.rentalSchedule.replaceChildren(table);
+      }
+
+      function renderPaymentHistory(history) {
+        if (!history.length) { els.rentalPaymentHistory.textContent = 'No rent payments recorded yet.'; return; }
+        const table = document.createElement('table'); table.className = 'min-w-full text-left text-xs';
+        const head = document.createElement('thead'); head.innerHTML = '<tr class="text-slate-500"><th class="py-2 pr-3">Date</th><th class="py-2 pr-3">Period</th><th class="py-2 pr-3">Method</th><th class="py-2 pr-3">Reference</th><th class="py-2">Amount</th></tr>';
+        const body = document.createElement('tbody');
+        for (const item of history) {
+          const row = document.createElement('tr'); row.className = 'border-t border-slate-200';
+          const date = item.payment_date ? new Date(item.payment_date).toLocaleDateString('en-GB') : '—';
+          for (const value of [date, item.period, String(item.payment_method).replaceAll('_', ' '), item.reference || '—', formatMWK(Number(item.amount))]) {
+            const cell = document.createElement('td'); cell.className = 'py-2 pr-3'; cell.textContent = value; row.appendChild(cell);
+          }
+          body.appendChild(row);
+        }
+        table.append(head, body); els.rentalPaymentHistory.replaceChildren(table);
+      }
+
+      function allocationDescription(quote) {
+        const lines = (quote.allocation_preview || []).map(line => `${line.period}: ${formatMWK(Number(line.amount))}`);
+        return `${quote.payment_type === 'PARTIAL' ? 'Partial rent payment' : quote.payment_type === 'SETTLEMENT' ? 'Settles the current outstanding balance' : 'Advance rent payment'}\n${lines.join('\n')}`;
+      }
+
+      function showAllocationQuote(quote) {
+        latestQuote = quote;
+        els.paymentAllocationSummary.textContent = `${allocationDescription(quote)}\nTotal: ${formatMWK(Number(quote.amount))}`;
+      }
+
+      async function requestAllocationQuote(amount) {
+        const response = await fetch(`${CONFIG.API_BASE_URL}/public/rental-payments/quote`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({lookup_token: sessionStorage.getItem('lookup_token'), amount}) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Could not calculate the payment allocation.');
+        return data;
+      }
+
+      function refreshPaymentQuote() {
+        if (quoteTimer) clearTimeout(quoteTimer);
+        const sequence = ++quoteSequence;
+        const amount = Number(els.paymentAmountInput.value);
+        if (!activeStudent || !Number.isFinite(amount) || amount <= 0) {
+          latestQuote = null;
+          els.paymentAllocationSummary.textContent = 'Enter a valid amount to preview its rent allocation.';
+          return;
+        }
+        els.paymentAllocationSummary.textContent = 'Calculating rent allocation…';
+        quoteTimer = setTimeout(async () => {
+          try {
+            const quote = await requestAllocationQuote(Math.round(amount * 100) / 100);
+            if (sequence === quoteSequence) showAllocationQuote(quote);
+          } catch (error) {
+            if (sequence === quoteSequence) {
+              latestQuote = null;
+              els.paymentAllocationSummary.textContent = error instanceof Error ? error.message : 'Could not calculate the payment allocation.';
+            }
+          }
+        }, 350);
+      }
+
       function getPaymentAmount() {
         const amount = Number(els.paymentAmountInput.value);
-        const balance = Number(activeStudent?.balanceMWK || 0);
         if (!Number.isFinite(amount) || amount <= 0) {
           els.paymentAmountError.textContent = 'Enter an amount greater than MWK 0.00.';
-          return null;
-        }
-        if (amount > balance) {
-          els.paymentAmountError.textContent = `Amount cannot exceed ${formatMWK(balance)}.`;
           return null;
         }
         els.paymentAmountError.textContent = '';
@@ -904,9 +1020,11 @@
           return;
         }
 
-        transitionTo(STATES.PAYMENT_STARTING);
-
         try {
+          const quote = await requestAllocationQuote(amount);
+          showAllocationQuote(quote);
+          if (!window.confirm(`Confirm ${formatMWK(amount)} payment?\n\n${allocationDescription(quote)}`)) return;
+          transitionTo(STATES.PAYMENT_STARTING);
           const response = await fetch(`${CONFIG.API_BASE_URL}/public/rental-payments/initiate`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({lookup_token: sessionStorage.getItem('lookup_token'), amount}) });
           const data = await response.json();
           if (!response.ok || !data.checkout_url || !data.reference) {
@@ -916,7 +1034,7 @@
           sessionStorage.setItem('payment_reference', data.reference);
           sessionStorage.setItem('payment_student', JSON.stringify(activeStudent));
           window.location.assign(data.checkout_url);
-        } catch (error) { transitionTo(STATES.FAILED, {reason: error.message}); }
+      } catch (error) { if (currentState === STATES.PAYMENT_STARTING) transitionTo(STATES.FAILED, {reason: error.message}); else { els.paymentAmountError.textContent = error instanceof Error ? error.message : 'Payment quote failed.'; } }
       }
 
       async function pollPaymentStatus(step) {
@@ -931,7 +1049,12 @@
           const response = await fetch(`${CONFIG.API_BASE_URL}/public/rental-payments/status/${encodeURIComponent(sessionStorage.getItem('payment_reference') || '')}`);
           if (!response.ok) throw new Error('Payment status is temporarily unavailable.');
           const data = await response.json();
-          if (data.status === 'SUCCEEDED') return transitionTo(STATES.SUCCESS, {student: activeStudent || readStoredStudent(), reference: data.transaction_reference, amount: data.amount, period: data.period});
+          if (data.status === 'SUCCEEDED') {
+            const previousStudent = activeStudent || readStoredStudent() || {};
+            activeStudent = { ...previousStudent, balanceMWK: Number(data.rental_summary?.outstanding_balance ?? previousStudent.balanceMWK ?? 0), monthlyRent: Number(data.rental_summary?.monthly_rent ?? previousStudent.monthlyRent ?? 0), amountPaid: Number(data.rental_summary?.amount_paid ?? previousStudent.amountPaid ?? 0), schedule: data.rental_summary?.schedule || previousStudent.schedule || [], paymentHistory: data.payment_history || previousStudent.paymentHistory || [] };
+            sessionStorage.setItem('payment_student', JSON.stringify(activeStudent));
+            return transitionTo(STATES.SUCCESS, {student: activeStudent, reference: data.transaction_reference, amount: data.amount, period: data.period, allocations: data.allocations || []});
+          }
           if (['FAILED','CANCELLED','EXPIRED'].includes(data.status)) return transitionTo(STATES.FAILED, {reason: 'PayChangu confirms that this payment was not completed. You may start a new payment.'});
           if (data.verification === 'verification_deferred') els.paymentStatusMsg.textContent = 'PayChangu verification is temporarily unavailable. We will safely retry.';
           else els.paymentStatusMsg.textContent = 'Payment is still processing. We will check again shortly.';
@@ -965,6 +1088,7 @@
       els.paymentAmountInput.addEventListener('input', function () {
         els.paymentAmountError.textContent = '';
         updatePaymentButtonLabel();
+        refreshPaymentQuote();
       });
 
       els.btnPrintReceipt.addEventListener('click', function () {

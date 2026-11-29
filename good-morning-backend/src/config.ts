@@ -19,7 +19,7 @@ export const config = {
   paychanguReturnUrl,
   paychanguCancelUrl: process.env.PAYCHANGU_CANCEL_URL?.trim() || '',
   currency: process.env.PAYMENT_CURRENCY?.trim() || 'MWK',
-  allowPartial: process.env.ALLOW_PARTIAL_PAYMENTS === 'true',
+  allowPartial: process.env.ALLOW_PARTIAL_PAYMENTS !== 'false',
   minPayment: Number(process.env.MIN_PAYMENT_AMOUNT || 0),
   allowOverpayment: process.env.ALLOW_OVERPAYMENT === 'true',
   lookupTokenSecret,

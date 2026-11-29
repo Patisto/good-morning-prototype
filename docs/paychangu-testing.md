@@ -22,8 +22,12 @@ The integration suite covers webhook-before-return, return-before-webhook,
 duplicate webhooks, reference/amount/currency mismatch, unknown references,
 invalid signatures, provider outage and recovery, provider pending-to-success,
 concurrent webhook and return requests, independent verifier instances racing
-through PostgreSQL row locks, and repeat processing of an already successful
-payment. It checks the attempt, allocation, and receipt rows directly.
+through PostgreSQL row locks, repeat processing of an already successful
+payment, partial payments, multiple partials settling one month, two and four
+months of advance rent, arrears followed by current and advance periods, no
+outstanding balance, invalid amounts, and concurrent payments for one tenant.
+It checks the attempt, allocation, rent receipt, and outstanding balance rows
+directly. The current run reports 25 passing assertions.
 
 These tests do not contact PayChangu or exercise PayChangu dashboard delivery,
 real credentials, network retry timing, or the browser UI. Run those checks in
