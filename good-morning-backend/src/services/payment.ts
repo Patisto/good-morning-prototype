@@ -65,12 +65,15 @@ export class PaymentInitiationService {
         VALUES($1,$2,$3,$4,$5,'PENDING',$6,$7,now()+($8 || ' minutes')::interval) RETURNING id,reference`, [reference, token.sub, account.chargeId, amount, config.currency, current, ip || null, String(config.pendingExpiryMinutes)]);
       return { id: result.rows[0].id, reference, amount, student: await db.query('SELECT first_name,last_name,email FROM tenants WHERE id=$1', [token.sub]) };
     });
+    console.info('PayChangu payment initiated', { reference: created.reference, amount: created.amount, currency: config.currency });
     try {
       const student = created.student.rows[0];
       const checkoutUrl = await payChangu.createCheckout({ reference: created.reference, amount: created.amount, firstName: student.first_name, lastName: student.last_name, email: student.email });
       await pool.query('UPDATE payment_attempts SET checkout_url=$2,updated_at=now() WHERE id=$1', [created.id, checkoutUrl]);
+      console.info('PayChangu checkout redirect prepared', { reference: created.reference });
       return { checkout_url: checkoutUrl, reference: created.reference };
     } catch (error) {
+      console.error('PayChangu checkout initiation failed', { reference: created.reference, reason: error instanceof Error ? error.message : String(error) });
       await pool.query("UPDATE payment_attempts SET status='FAILED',failure_reason='Checkout provider unavailable',updated_at=now() WHERE id=$1 AND status='PENDING'", [created.id]);
       throw new HttpError(503, 'Payment service is temporarily unavailable.');
     }
@@ -78,13 +81,31 @@ export class PaymentInitiationService {
 }
 
 export class PaymentVerificationService {
+  private inFlight = new Map<string, Promise<string>>();
+
   async verifyAndPost(reference: string, eventId?: string): Promise<string> {
+    const running = this.inFlight.get(reference);
+    if (running) {
+      console.info('PayChangu verification coalesced', { reference, eventId: eventId || null });
+      return running;
+    }
+    const verification = this.verifyAndPostOnce(reference, eventId);
+    this.inFlight.set(reference, verification);
+    try { return await verification; }
+    finally { if (this.inFlight.get(reference) === verification) this.inFlight.delete(reference); }
+  }
+
+  private async verifyAndPostOnce(reference: string, eventId?: string): Promise<string> {
+    console.info('PayChangu verification started', { reference, eventId: eventId || null });
     const attempt = await pool.query(`SELECT p.*,t.first_name,t.middle_name,t.last_name,t.reg_number,c.month AS rental_month
       FROM payment_attempts p JOIN tenants t ON t.id=p.student_id LEFT JOIN rent_charges c ON c.id=p.rental_invoice_id
       WHERE p.reference=$1`, [reference]);
-    if (!attempt.rowCount) return 'unknown_reference';
+    if (!attempt.rowCount) { console.warn('PayChangu verification reference not found', { reference, eventId: eventId || null }); return 'unknown_reference'; }
     const a = attempt.rows[0]; let verified: ProviderPayment;
-    try { verified = await payChangu.verify(reference); } catch { return 'verification_deferred'; }
+    try { verified = await payChangu.verify(reference); } catch (error) {
+      console.error('PayChangu verification unavailable', { reference, eventId: eventId || null, reason: error instanceof Error ? error.message : String(error) });
+      return 'verification_deferred';
+    }
     const amountMatches = config.allowOverpayment ? cents(verified.amount) >= cents(a.amount) : cents(verified.amount) === cents(a.amount), identityMatches = verified.txRef === a.reference && verified.currency === a.currency;
     const result = await transaction(async db => {
       const locked = await db.query('SELECT * FROM payment_attempts WHERE id=$1 FOR UPDATE', [a.id]); const row = locked.rows[0];
@@ -111,6 +132,7 @@ export class PaymentVerificationService {
         details: `Rent for ${a.rental_month}`,
       });
     }
+    console.info('PayChangu payment transition evaluated', { reference: a.reference, status: result, providerStatus: verified.status, amountMatches, identityMatches, eventId: eventId || null });
     return result;
   }
 }
