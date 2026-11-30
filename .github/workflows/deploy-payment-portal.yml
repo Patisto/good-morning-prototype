@@ -33,6 +33,7 @@ jobs:
           }
           mkdir -p release
           cp payment-portal/code.html release/index.html
+          cp payment-portal/goodmorniglogo.png release/goodmorniglogo.png
           PAYMENT_API_BASE_URL="$PAYMENT_API_BASE_URL" node -e '
             const fs = require("node:fs");
             const file = "release/index.html";

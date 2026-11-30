@@ -83,13 +83,9 @@
       width: 42px;
       height: 42px;
       border-radius: 10px;
-      display: grid;
-      place-items: center;
-      background: var(--brand-accent-light);
-      color: var(--brand-accent);
-      font-size: 1.25rem;
-      font-weight: 700;
-      letter-spacing: -0.08em;
+      display: block;
+      flex: none;
+      object-fit: cover;
     }
 
     .brand-name {
@@ -262,7 +258,7 @@
 <main class="wireframe-container bg-white border border-slate-200 rounded-2xl shadow-sm p-5 sm:p-10 flex flex-col gap-8">
 <!-- BEGIN: Header Section -->
 <header class="flex items-center gap-4 sm:gap-5 pb-6 border-b border-slate-100" data-purpose="hostel-branding">
-<div aria-hidden="true" class="brand-mark">gm</div>
+<img src="/goodmorniglogo.png" alt="Good Morning" class="brand-mark" />
 <div class="flex flex-col justify-center">
 <p class="brand-name">Good Morning</p>
 <p class="brand-context">Hostel rent payments</p>
