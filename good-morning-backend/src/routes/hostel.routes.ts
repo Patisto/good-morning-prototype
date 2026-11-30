@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
-import { ensureRentCharges, rentAccount } from '../services/rent';
+import { ensureRentCharges, rentAccount, syncRoomRateToCharges } from '../services/rent';
 import { notifyOwnerOfPayment } from '../services/paymentNotifications';
 import { normalizeMalawiPhone } from '../services/phone';
 import { pool } from '../db/pool';
@@ -129,6 +129,7 @@ router.post('/rooms', manage, route(async (req, res) => {
             await db.query("INSERT INTO rooms(id,housing_unit,identifier,label,type,capacity,housing_unit_id) VALUES ($1,$2,$3,$3,'SINGLE',$4,$5)", [id, housingUnit, identifier, capacity, unitId]);
         }
         await db.query('INSERT INTO room_rates(room_id,effective_month,amount) VALUES ($1,$2,$3) ON CONFLICT(room_id,effective_month) DO UPDATE SET amount=EXCLUDED.amount', [id, effective, price]);
+        await syncRoomRateToCharges(db, id, effective, price);
     });
     res.json({ id });
 }));
@@ -142,6 +143,7 @@ router.post('/rooms/batch-price', manage, route(async (req, res) => {
         check(rooms.rowCount === new Set(ids).size, 'One or more rooms are unavailable.');
         await db.query(`INSERT INTO room_rates(room_id,effective_month,amount) SELECT unnest($1::text[]),$2,$3
       ON CONFLICT(room_id,effective_month) DO UPDATE SET amount=EXCLUDED.amount`, [Array.from(new Set(ids)), effective, price]);
+        for (const roomId of Array.from(new Set(ids))) await syncRoomRateToCharges(db, roomId, effective, price);
     });
     res.json({ ok: true });
 }));

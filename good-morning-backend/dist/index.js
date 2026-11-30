@@ -18,6 +18,7 @@ const public_payments_routes_1 = __importDefault(require("./routes/public-paymen
 const public_hostel_registration_routes_1 = __importDefault(require("./routes/public-hostel-registration.routes"));
 const paychangu_webhook_routes_1 = __importDefault(require("./routes/paychangu-webhook.routes"));
 const reconciliation_1 = require("./services/reconciliation");
+const paymentNotifications_1 = require("./services/paymentNotifications");
 const config_1 = require("./config");
 const http_1 = require("./utils/http");
 dotenv_1.default.config();
@@ -80,5 +81,6 @@ const port = Number(process.env.PORT ?? 4000);
 app.listen(port, '0.0.0.0', () => {
     console.log(`Good Morning API listening on port ${port}`);
     (0, reconciliation_1.startReconciliationScheduler)();
+    (0, paymentNotifications_1.startPaymentNotificationScheduler)();
 });
 //# sourceMappingURL=index.js.map

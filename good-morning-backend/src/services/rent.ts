@@ -1,5 +1,19 @@
 import type { PoolClient } from 'pg';
 import { check } from '../utils/http';
+
+/** Apply a room rate to already generated invoices for tenants assigned to that room in the month. */
+export async function syncRoomRateToCharges(db: Pick<PoolClient, 'query'>, roomId: string, period: string, amount: number) {
+    await db.query(`UPDATE tenants t SET monthly_amount=$3,updated_at=now()
+        WHERE t.room_id=$1 AND t.deleted_at IS NULL AND t.checkout_date IS NULL AND $2=to_char(CURRENT_DATE,'YYYY-MM')`, [roomId, period, amount]);
+    await db.query(`UPDATE rent_charges c SET expected_amount=$3
+        FROM tenants t
+        WHERE c.tenant_id=t.id AND c.month=$2 AND t.deleted_at IS NULL
+          AND to_char(t.move_in_date,'YYYY-MM') <= $2
+          AND (t.checkout_date IS NULL OR to_char(t.checkout_date,'YYYY-MM') >= $2)
+          AND COALESCE((SELECT h.room_id FROM tenant_room_history h
+              WHERE h.tenant_id=t.id AND h.effective_month <= $2
+              ORDER BY h.effective_month DESC LIMIT 1),t.room_id)=$1`, [roomId, period, amount]);
+}
 /** Read an existing invoice or calculate the rent for one tenant and month. */
 export async function rentAccount(db: Pick<PoolClient, 'query'>, tenantId: string, period: string, lockTenant = false) {
     const tenant = await db.query(`SELECT * FROM tenants WHERE id::text=$1 AND deleted_at IS NULL ${lockTenant ? 'FOR UPDATE' : ''}`, [tenantId]);

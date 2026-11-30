@@ -46,7 +46,7 @@ async function save() {
           <input v-model.number="form.sellingPrice" class="input" type="number" min="0" step="0.01" required />
         </label>
         <label class="field">
-          Buying price per unit (MWK)
+          Order price per unit (MWK)
           <input v-model.number="form.buyingPrice" class="input" type="number" min="0" step="0.01" required />
         </label>
         <label class="field">

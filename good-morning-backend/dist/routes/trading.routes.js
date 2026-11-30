@@ -126,7 +126,7 @@ function tradingRouter(section) {
     }
     router.post('/products', (0, auth_1.requireManager)(section), (0, http_1.route)(async (req, res) => {
         const b = req.body, id = b.id || (0, crypto_1.randomUUID)(), scope = res.locals.business;
-        const values = [id, scope, (0, http_1.text)(b.name, 'Product name'), typeof b.category === 'string' ? b.category.slice(0, 100) : '', (0, http_1.text)(b.unit, 'Selling unit'), (0, http_1.number)(b.sellingPrice, 'Selling price'), (0, http_1.number)(b.buyingPrice ?? 0, 'Buying price'), (0, http_1.number)(b.lowStockLevel ?? 0, 'Low stock level')];
+        const values = [id, scope, (0, http_1.text)(b.name, 'Product name'), typeof b.category === 'string' ? b.category.slice(0, 100) : '', (0, http_1.text)(b.unit, 'Selling unit'), (0, http_1.number)(b.sellingPrice, 'Selling price'), (0, http_1.number)(b.buyingPrice ?? 0, 'Order price'), (0, http_1.number)(b.lowStockLevel ?? 0, 'Low stock level')];
         if (b.id) {
             const result = await pool_1.pool.query(`UPDATE business_products SET name=$3,category=$4,unit=$5,selling_price=$6,buying_price=$7,low_stock_level=$8 WHERE id=$1 AND business=$2 AND archived_at IS NULL RETURNING id`, values);
             (0, http_1.check)(result.rowCount, 'Product not found.', 404);

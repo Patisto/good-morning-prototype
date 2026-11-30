@@ -29,7 +29,7 @@ class LookupService {
       WHERE t.phone_normalized=$1 AND t.deleted_at IS NULL AND t.checkout_date IS NULL`, [phone]);
         if (matches.rowCount !== 1)
             return null;
-        const t = matches.rows[0], period = new Date().toISOString().slice(0, 7);
+        const t = matches.rows[0], period = (0, http_1.today)().slice(0, 7);
         await (0, http_1.transaction)(async (db) => (0, rent_1.ensureRentCharges)(db, t.id, period));
         const account = await (0, rent_1.rentAccount)(pool_1.pool, t.id, period);
         const balance = outstanding(account);
@@ -62,14 +62,21 @@ class PaymentInitiationService {
         const token = readToken(rawToken);
         const amount = money(requested);
         (0, http_1.check)(cents(amount) > 0n, 'Invalid payment amount.');
-        const existing = await pool_1.pool.query(`SELECT reference,checkout_url,status,amount FROM payment_attempts WHERE student_id=$1 AND rental_invoice_id=$2 AND amount=$3 AND status IN ('PENDING','PROCESSING') AND expires_at>now() ORDER BY created_at DESC LIMIT 1`, [token.sub, token.charge, amount]);
-        if (existing.rowCount)
-            return { checkout_url: existing.rows[0].checkout_url, reference: existing.rows[0].reference };
         const created = await (0, http_1.transaction)(async (db) => {
             await (0, rent_1.ensureRentCharges)(db, token.sub, token.period);
-            const account = await (0, rent_1.rentAccount)(db, token.sub, token.period, true);
+            // Use the same tenant-then-charge lock order as room rate synchronization.
+            await (0, rent_1.rentAccount)(db, token.sub, token.period, true);
+            // Serialize checkout creation with room rate changes, which update this
+            // month's charge in the same transaction as the room rate.
+            await db.query('SELECT id FROM rent_charges WHERE tenant_id=$1 AND month=$2 FOR UPDATE', [token.sub, token.period]);
+            const account = await (0, rent_1.rentAccount)(db, token.sub, token.period);
             const current = outstanding(account);
             (0, http_1.check)(cents(current) === cents(token.balance), 'The balance changed. Please look it up again.');
+            // Reuse a checkout only after validating the signed quote against the
+            // latest charge. A room rate change can make a previously issued token stale.
+            const existing = await db.query(`SELECT reference,checkout_url FROM payment_attempts WHERE student_id=$1 AND rental_invoice_id=$2 AND amount=$3 AND status IN ('PENDING','PROCESSING') AND expires_at>now() ORDER BY created_at DESC LIMIT 1`, [token.sub, token.charge, amount]);
+            if (existing.rowCount)
+                return { checkout_url: existing.rows[0].checkout_url, reference: existing.rows[0].reference };
             const requestedCents = cents(amount), balanceCents = cents(current);
             (0, http_1.check)(config_1.config.allowPartial || requestedCents === balanceCents, 'Only the outstanding balance may be paid.');
             (0, http_1.check)(requestedCents >= cents(config_1.config.minPayment), 'Payment is below the minimum allowed amount.');
@@ -80,6 +87,8 @@ class PaymentInitiationService {
         VALUES($1,$2,$3,$4,$5,'PENDING',$6,$7,now()+($8 || ' minutes')::interval) RETURNING id,reference`, [reference, token.sub, account.chargeId, amount, config_1.config.currency, current, ip || null, String(config_1.config.pendingExpiryMinutes)]);
             return { id: result.rows[0].id, reference, amount, student: await db.query('SELECT first_name,last_name,email FROM tenants WHERE id=$1', [token.sub]) };
         });
+        if ('checkout_url' in created)
+            return created;
         try {
             const student = created.student.rows[0];
             const checkoutUrl = await paychangu_1.payChangu.createCheckout({ reference: created.reference, amount: created.amount, firstName: student.first_name, lastName: student.last_name, email: student.email });
