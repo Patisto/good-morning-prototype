@@ -5,7 +5,32 @@ import { payChangu } from '../services/paychangu';
 import { paymentVerificationService } from '../services/payment';
 import { groceryPaymentService } from '../services/groceryPayment';
 import { restaurantPaymentService } from '../services/restaurantPayment';
+import { config } from '../config';
 const router = Router();
+router.get('/', async (req, res, next) => {
+  try {
+    const reference = typeof req.query.tx_ref === 'string' ? req.query.tx_ref
+      : typeof req.query.reference === 'string' ? req.query.reference
+        : typeof req.query.ref === 'string' ? req.query.ref : '';
+    if (!reference) return res.status(400).send('Missing PayChangu transaction reference.');
+
+    const grocery = await pool.query('SELECT reference FROM grocery_payment_attempts WHERE reference=$1 OR charge_id=$1', [reference]);
+    if (grocery.rows[0]) await groceryPaymentService.verifyAndPost(grocery.rows[0].reference);
+    else {
+      const restaurant = await pool.query('SELECT reference FROM restaurant_payment_attempts WHERE reference=$1 OR charge_id=$1', [reference]);
+      if (restaurant.rows[0]) await restaurantPaymentService.verifyAndPost(restaurant.rows[0].reference);
+      else {
+        const rent = await pool.query('SELECT reference FROM payment_attempts WHERE reference=$1', [reference]);
+        if (!rent.rows[0]) return res.status(404).send('PayChangu transaction not found.');
+        await paymentVerificationService.verifyAndPost(rent.rows[0].reference);
+      }
+    }
+
+    const returnUrl = new URL(config.paychanguReturnUrl);
+    returnUrl.searchParams.set('ref', reference);
+    return res.redirect(303, returnUrl.toString());
+  } catch (error) { return next(error); }
+});
 router.post('/', async (req, res, next) => {
   try {
     const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');

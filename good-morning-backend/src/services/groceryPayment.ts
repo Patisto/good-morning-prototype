@@ -82,7 +82,11 @@ export class GroceryPaymentService {
     let providerReference: string | null = null;
     if (row.checkout_url) {
       let verified: ProviderPayment;
-      try { verified = await payChangu.verify(row.reference); } catch { return 'verification_deferred'; }
+      try { verified = await payChangu.verify(row.reference); }
+      catch (error) {
+        console.warn('Grocery PayChangu verification deferred', { reference: row.reference, reason: error instanceof Error ? error.message : String(error) });
+        return 'verification_deferred';
+      }
       matches = verified.txRef === row.reference && cents(verified.amount) === cents(row.amount) && canonicalCurrency(verified.currency) === canonicalCurrency(row.currency);
       status = verified.status;
       providerReference = verified.reference;
@@ -106,6 +110,7 @@ export class GroceryPaymentService {
         return status;
       }
       if (!['success', 'succeeded'].includes(status)) {
+        console.info('Grocery PayChangu payment is not final yet', { reference: row.reference, providerStatus: status });
         await db.query("UPDATE grocery_payment_attempts SET status='PROCESSING',updated_at=now() WHERE id=$1", [row.id]);
         return 'processing';
       }
