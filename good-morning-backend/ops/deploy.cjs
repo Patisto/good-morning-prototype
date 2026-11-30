@@ -40,7 +40,7 @@ function verifyRoutes(port) {
     spawnSync('sleep', ['1']);
   }
   if (!healthy) throw new Error('The deployed API did not become healthy within 30 seconds.');
-  for (const origin of ['https://www.goodmorningmw.online', 'https://goodmorningmw.online']) {
+  for (const origin of ['https://www.goodmorningmw.online', 'https://goodmorningmw.online', 'https://pay.goodmorningmw.online']) {
     const cors = spawnSync('curl', ['--silent', '--show-error', '--dump-header', '-', '--output', '/dev/null', '--header', `Origin: ${origin}`, `${base}/api/health`], { encoding: 'utf8' });
     const allowedOrigin = cors.stdout.match(/^access-control-allow-origin:\s*(.+)$/im)?.[1]?.trim();
     if (cors.status !== 0 || allowedOrigin !== origin) throw new Error(`CORS check failed for ${origin}; got ${allowedOrigin || 'no Access-Control-Allow-Origin header'}.`);

@@ -950,10 +950,16 @@
         panel.classList.remove('hidden');
         referenceLabel.textContent = reference;
         let attempts = 0;
+        let consecutiveFailures = 0;
         const poll = async () => {
           try {
             const response = await fetch(`${CONFIG.API_BASE_URL.replace(/\/+$/, '')}/public/trading-payments/${encodeURIComponent(reference)}/status`);
             const data = await response.json().catch(() => ({}));
+            if (response.ok) consecutiveFailures = 0;
+            else {
+              consecutiveFailures += 1;
+              if (consecutiveFailures >= 3) message.textContent = 'We cannot reach the confirmation service. Keep this page open and ask the cashier to check this reference. Do not pay again.';
+            }
             if (response.ok && data.status === 'SUCCEEDED') {
               title.textContent = 'Payment successful';
               message.textContent = 'Your payment is confirmed and the sale has been recorded. Please return to the cashier.';
@@ -968,7 +974,10 @@
               indicator.innerHTML = '<svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 6l12 12M18 6 6 18"/></svg>';
               return;
             }
-          } catch { /* Retry while PayChangu or the API is still confirming. */ }
+          } catch {
+            consecutiveFailures += 1;
+            if (consecutiveFailures >= 3) message.textContent = 'We cannot reach the confirmation service. Keep this page open and ask the cashier to check this reference. Do not pay again.';
+          }
           attempts += 1;
           if (attempts >= 120) {
             title.textContent = 'Payment is still being confirmed';
