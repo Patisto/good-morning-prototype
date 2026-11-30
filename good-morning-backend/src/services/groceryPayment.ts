@@ -120,7 +120,7 @@ export class GroceryPaymentService {
         requested.set(line.itemId, (requested.get(line.itemId) || 0) + line.quantity);
       }
       for (const [itemId, quantity] of requested) {
-        const available = await db.query(`SELECT COALESCE(SUM(e.quantity),0)-COALESCE((SELECT SUM(si.quantity) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.item_id=$1 AND s.inventory_tracked=true AND s.status='COMPLETED'),0) AS available FROM stock_entries e WHERE e.product_id=$1`, [itemId]);
+        const available = await db.query(`SELECT COALESCE(SUM(e.quantity),0)-COALESCE((SELECT SUM(si.quantity) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.item_id=$1::text AND s.inventory_tracked=true AND s.status='COMPLETED'),0) AS available FROM stock_entries e WHERE e.product_id=$2::uuid`, [itemId, itemId]);
         check(Number(available.rows[0].available) >= quantity, 'Stock changed while payment was pending.');
       }
       const sale = await db.query(`INSERT INTO sales(business,date,time,total,payment_method,cashier,inventory_tracked) VALUES('GROCERY',$1,to_char(now() AT TIME ZONE 'Africa/Blantyre','HH24:MI'),$2,'PAYCHANGU',$3,true) RETURNING id`, [today(), row.amount, row.cashier]);
