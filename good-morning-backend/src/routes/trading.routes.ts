@@ -120,7 +120,7 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
     }
     router.post('/products', requireManager(section), route(async (req, res) => {
         const b = req.body, id = b.id || randomUUID(), scope = res.locals.business;
-        const values = [id, scope, text(b.name, 'Product name'), typeof b.category === 'string' ? b.category.slice(0, 100) : '', text(b.unit, 'Selling unit'), number(b.sellingPrice, 'Selling price'), number(b.buyingPrice ?? 0, 'Buying price'), number(b.lowStockLevel ?? 0, 'Low stock level')];
+        const values = [id, scope, text(b.name, 'Product name'), typeof b.category === 'string' ? b.category.slice(0, 100) : '', text(b.unit, 'Selling unit'), number(b.sellingPrice, 'Selling price'), number(b.buyingPrice ?? 0, 'Order price'), number(b.lowStockLevel ?? 0, 'Low stock level')];
         if (b.id) {
             const result = await pool.query(`UPDATE business_products SET name=$3,category=$4,unit=$5,selling_price=$6,buying_price=$7,low_stock_level=$8 WHERE id=$1 AND business=$2 AND archived_at IS NULL RETURNING id`, values);
             check(result.rowCount, 'Product not found.', 404);

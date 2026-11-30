@@ -42,7 +42,7 @@ async function approveApplication(db, id, requestedRoom) {
     const map = { firstName: 'first_name', middleName: 'middle_name', lastName: 'last_name', gender: 'gender', dateOfBirth: 'date_of_birth', phone: 'phone', altPhone: 'alt_phone', email: 'email', homeDistrict: 'home_district', homeAddress: 'home_address', emergencyContactName: 'emergency_contact_name', emergencyContactPhone: 'emergency_contact_phone', emergencyContactRelationship: 'emergency_contact_relationship', institution: 'institution', programme: 'programme', faculty: 'faculty', department: 'department', yearOfStudy: 'year_of_study', regNumber: 'reg_number', academicYear: 'academic_year' };
     const keys = Object.keys(map).filter(k => a[k] !== undefined && a[k] !== null && a[k] !== '');
     const cols = ['id', 'room_id', 'move_in_date', 'monthly_amount', 'agreement_status', 'agreement_signature', ...keys.map(k => map[k])];
-    const values = [idTenant, room.id, (0, http_1.today)(), (await db.query('SELECT amount FROM room_rates WHERE room_id=$1 AND effective_month <= $2 ORDER BY effective_month DESC LIMIT 1', [room.id, (0, http_1.today)().slice(0, 7)])).rows[0]?.amount ?? 0, 'SIGNED', `PUBLIC_ACCEPTED:${app.rows[0].agreement_accepted_at.toISOString()}`, ...keys.map(k => a[k])];
+    const values = [idTenant, room.id, (0, http_1.today)(), (await db.query('SELECT amount FROM room_rates WHERE room_id=$1 AND effective_month <= $2 ORDER BY effective_month DESC LIMIT 1', [room.id, (0, http_1.today)().slice(0, 7)])).rows[0]?.amount ?? 0, 'SIGNED', app.rows[0].agreement_signature || `PUBLIC_ACCEPTED:${app.rows[0].agreement_accepted_at.toISOString()}`, ...keys.map(k => a[k])];
     await db.query(`INSERT INTO tenants(${cols.join(',')}) VALUES(${values.map((_, i) => `$${i + 1}`).join(',')})`, values);
     await db.query('INSERT INTO tenant_room_history(tenant_id,effective_month,room_id) VALUES($1,$2,$3)', [idTenant, (0, http_1.today)().slice(0, 7), room.id]);
     await db.query("UPDATE tenant_applications SET status='APPROVED',reviewed_at=now() WHERE id=$1", [id]);
@@ -50,6 +50,7 @@ async function approveApplication(db, id, requestedRoom) {
 }
 router.post('/applications/:id/approve', manage, (0, http_1.route)(async (req, res) => { const id = await (0, http_1.transaction)(db => approveApplication(db, req.params.id, req.body.roomId)); res.json({ ok: true, id }); }));
 router.post('/applications/:id/deny', manage, (0, http_1.route)(async (req, res) => { const result = await pool_1.pool.query("UPDATE tenant_applications SET status='DENIED',reviewed_at=now() WHERE id=$1 AND status='PENDING' RETURNING id", [req.params.id]); (0, http_1.check)(result.rowCount, 'Pending application not found.', 404); res.json({ ok: true }); }));
+router.delete('/applications/:id', manage, (0, http_1.route)(async (req, res) => { const result = await pool_1.pool.query('DELETE FROM tenant_applications WHERE id=$1 RETURNING id', [req.params.id]); (0, http_1.check)(result.rowCount, 'Application not found.', 404); res.json({ ok: true }); }));
 router.post('/applications/approve-all', manage, (0, http_1.route)(async (_req, res) => { const ids = (await pool_1.pool.query("SELECT id FROM tenant_applications WHERE status='PENDING' ORDER BY created_at,id")).rows.map(r => r.id); const result = await (0, http_1.transaction)(async (db) => { let approved = 0; for (const id of ids) {
     try {
         await approveApplication(db, id);
@@ -141,6 +142,7 @@ router.post('/rooms', manage, (0, http_1.route)(async (req, res) => {
             await db.query("INSERT INTO rooms(id,housing_unit,identifier,label,type,capacity,housing_unit_id) VALUES ($1,$2,$3,$3,'SINGLE',$4,$5)", [id, housingUnit, identifier, capacity, unitId]);
         }
         await db.query('INSERT INTO room_rates(room_id,effective_month,amount) VALUES ($1,$2,$3) ON CONFLICT(room_id,effective_month) DO UPDATE SET amount=EXCLUDED.amount', [id, effective, price]);
+        await (0, rent_1.syncRoomRateToCharges)(db, id, effective, price);
     });
     res.json({ id });
 }));
@@ -154,6 +156,8 @@ router.post('/rooms/batch-price', manage, (0, http_1.route)(async (req, res) => 
         (0, http_1.check)(rooms.rowCount === new Set(ids).size, 'One or more rooms are unavailable.');
         await db.query(`INSERT INTO room_rates(room_id,effective_month,amount) SELECT unnest($1::text[]),$2,$3
       ON CONFLICT(room_id,effective_month) DO UPDATE SET amount=EXCLUDED.amount`, [Array.from(new Set(ids)), effective, price]);
+        for (const roomId of Array.from(new Set(ids)))
+            await (0, rent_1.syncRoomRateToCharges)(db, roomId, effective, price);
     });
     res.json({ ok: true });
 }));

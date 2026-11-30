@@ -13,6 +13,7 @@ import publicPaymentRoutes from './routes/public-payments.routes';
 import publicHostelRegistrationRoutes from './routes/public-hostel-registration.routes';
 import paychanguWebhookRoutes from './routes/paychangu-webhook.routes';
 import { startReconciliationScheduler } from './services/reconciliation';
+import { startPaymentNotificationScheduler } from './services/paymentNotifications';
 import { config } from './config';
 import { HttpError } from './utils/http';
 dotenv.config();
@@ -71,4 +72,5 @@ const port = Number(process.env.PORT ?? 4000);
 app.listen(port, '0.0.0.0', () => {
     console.log(`Good Morning API listening on port ${port}`);
     startReconciliationScheduler();
+    startPaymentNotificationScheduler();
 });
