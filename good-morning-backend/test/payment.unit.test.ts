@@ -21,10 +21,35 @@ test('PayChangu webhook signature uses raw-body HMAC SHA-256', async () => {
   assert.equal(client.validWebhookSignature(Buffer.from('{}'), signature), false);
 });
 
-// Database integration suite (run against an isolated PostgreSQL database with a mocked
-// PayChangu client) covers: neutral lookup/multiple matches, signed-token expiry/tamper,
-// amount policy and browser-amount rejection, duplicate initiation, valid/invalid/
-// duplicate/mismatched/failed/cancelled webhooks, delayed verification, concurrent row
-// locking, and rate limits. The production code keeps these invariants in SQL constraints
-// and the shared PaymentVerificationService so the same path is used by webhook, status,
-// and reconciliation.
+test('concurrent status checks share one provider verification and preserve pending on provider failure', async () => {
+  const { pool } = await import('../src/db/pool');
+  const { payChangu } = await import('../src/services/paychangu');
+  const { PaymentVerificationService } = await import('../src/services/payment');
+  const originalQuery = pool.query;
+  const originalVerify = payChangu.verify;
+  let providerCalls = 0;
+  (pool as any).query = async () => ({ rowCount: 1, rows: [{
+    id: 'attempt-id', reference: 'GM-concurrent-test', amount: '25.00', currency: 'MWK', status: 'PENDING',
+  }] });
+  (payChangu as any).verify = async () => {
+    providerCalls += 1;
+    await new Promise(resolve => setTimeout(resolve, 10));
+    throw new Error('temporary provider outage');
+  };
+  try {
+    const service = new PaymentVerificationService();
+    const results = await Promise.all([
+      service.verifyAndPost('GM-concurrent-test'),
+      service.verifyAndPost('GM-concurrent-test'),
+    ]);
+    assert.deepEqual(results, ['verification_deferred', 'verification_deferred']);
+    assert.equal(providerCalls, 1);
+  } finally {
+    (pool as any).query = originalQuery;
+    (payChangu as any).verify = originalVerify;
+  }
+});
+
+// The repository currently has no isolated PostgreSQL integration-test harness. Keep
+// database-dependent lifecycle coverage explicit rather than implying that unit tests
+// exercise SQL locking, webhook ordering, or payment posting.

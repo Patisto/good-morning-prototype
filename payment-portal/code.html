@@ -414,6 +414,7 @@
 <div class="loading-pulse w-3 h-3 rounded-full bg-teal-400"></div>
 <p class="text-teal-200 font-medium" id="payment-status-message">Awaiting USSD prompt on student handset...</p>
 </div>
+<button class="hidden mt-3 text-teal-200 underline" id="retry-payment-status" type="button">Check payment status again</button>
 </div>
 <!-- Error Feedback in Dark Panel -->
 <div aria-live="assertive" class="hidden mt-4 p-3 rounded bg-rose-900/60 border border-rose-700 text-rose-200 text-xs sm:text-sm" id="payment-error-box">
@@ -550,6 +551,7 @@
         paymentSpinner: document.getElementById('payment-spinner'),
         paymentStatusBox: document.getElementById('payment-status-box'),
         paymentStatusMsg: document.getElementById('payment-status-message'),
+        retryPaymentStatus: document.getElementById('retry-payment-status'),
         paymentErrorBox: document.getElementById('payment-error-box'),
         paymentErrorMsg: document.getElementById('payment-error-message'),
         paymentAmountInput: document.getElementById('payment-amount-input'),
@@ -645,6 +647,7 @@
             els.paymentSpinner.classList.add('hidden');
             els.payBtnLabel.textContent = 'Pay with PayChangu';
             els.paymentStatusBox.classList.add('hidden');
+            els.retryPaymentStatus.classList.add('hidden');
             els.paymentErrorBox.classList.add('hidden');
             els.receiptContainer.classList.add('hidden');
             announceForScreenReaders('Rental portal ready. Enter your phone number.');
@@ -765,15 +768,17 @@
 
           case STATES.AWAITING_CONFIRMATION:
             els.paymentStatusBox.classList.remove('hidden');
+            els.retryPaymentStatus.classList.add('hidden');
             els.payBtnLabel.textContent = 'Awaiting Mobile PIN...';
             pollCount = payload.pollCount || 0;
-            els.paymentStatusMsg.textContent = `Prompting mobile wallet (${payload.phone || 'Handset'}). Polling confirmation (${pollCount + 1}/${CONFIG.MAX_POLLS})...`;
-            announceForScreenReaders('Please accept prompt on your Airtel or TNM handset.');
+            els.paymentStatusMsg.textContent = payload.message || 'Payment is being verified with PayChangu. This page will update when the status is confirmed.';
+            announceForScreenReaders(payload.message || 'Payment is being verified with PayChangu.');
             break;
 
           case STATES.SUCCESS:
             els.paymentSpinner.classList.add('hidden');
             els.paymentStatusBox.classList.add('hidden');
+            els.retryPaymentStatus.classList.add('hidden');
             els.paymentErrorBox.classList.add('hidden');
             els.btnPayNow.disabled = true;
             els.payBtnLabel.textContent = 'Rent Cleared ✓';
@@ -914,22 +919,33 @@
         } catch (error) { transitionTo(STATES.FAILED, {reason: error.message}); }
       }
 
-      function pollPaymentStatus(step) {
-        pollingTimer = setTimeout(() => {
-          if (currentState !== STATES.AWAITING_CONFIRMATION) return;
-
-          if (step >= CONFIG.MAX_POLLS) {
-            transitionTo(STATES.FAILED, {reason: 'Payment confirmation timed out. Please try again.'});
-          } else {
-            fetch(`${CONFIG.API_BASE_URL}/public/rental-payments/status/${encodeURIComponent(sessionStorage.getItem('payment_reference') || '')}`).then(r => r.json()).then(data => {
-              if (data.status === 'SUCCEEDED') transitionTo(STATES.SUCCESS, {student: activeStudent || readStoredStudent(), reference: data.transaction_reference, amount: data.amount});
-              else if (['FAILED','CANCELLED','EXPIRED'].includes(data.status)) transitionTo(STATES.FAILED, {reason: 'Payment was not completed.'});
-              else pollPaymentStatus(step + 1);
-            }).catch(() => pollPaymentStatus(step + 1));
-            return;
-          }
-        }, CONFIG.POLL_INTERVAL_MS);
+      async function pollPaymentStatus(step) {
+        if (currentState !== STATES.AWAITING_CONFIRMATION) return;
+        if (step >= CONFIG.MAX_POLLS) {
+          els.paymentStatusMsg.textContent = 'Verification is taking longer than expected. Your payment is not marked failed. You can safely check again.';
+          els.retryPaymentStatus.classList.remove('hidden');
+          announceForScreenReaders('Payment verification is temporarily unavailable. You may safely check again.');
+          return;
+        }
+        try {
+          const response = await fetch(`${CONFIG.API_BASE_URL}/public/rental-payments/status/${encodeURIComponent(sessionStorage.getItem('payment_reference') || '')}`);
+          if (!response.ok) throw new Error('Payment status is temporarily unavailable.');
+          const data = await response.json();
+          if (data.status === 'SUCCEEDED') return transitionTo(STATES.SUCCESS, {student: activeStudent || readStoredStudent(), reference: data.transaction_reference, amount: data.amount, period: data.period});
+          if (['FAILED','CANCELLED','EXPIRED'].includes(data.status)) return transitionTo(STATES.FAILED, {reason: 'PayChangu confirms that this payment was not completed. You may start a new payment.'});
+          if (data.verification === 'verification_deferred') els.paymentStatusMsg.textContent = 'PayChangu verification is temporarily unavailable. We will safely retry.';
+          else els.paymentStatusMsg.textContent = 'Payment is still processing. We will check again shortly.';
+        } catch {
+          els.paymentStatusMsg.textContent = 'Payment verification is temporarily unavailable. We will safely retry.';
+        }
+        pollingTimer = setTimeout(() => pollPaymentStatus(step + 1), CONFIG.POLL_INTERVAL_MS);
       }
+
+      els.retryPaymentStatus.addEventListener('click', () => {
+        els.retryPaymentStatus.classList.add('hidden');
+        els.paymentStatusMsg.textContent = 'Checking payment status with PayChangu...';
+        pollPaymentStatus(1);
+      });
 
       // --- 6. EVENT ATTACHMENTS ---
       els.lookupForm.addEventListener('submit', function (event) {
@@ -971,7 +987,7 @@
         activeStudent = readStoredStudent();
         sessionStorage.setItem('payment_reference', returnedReference);
         transitionTo(STATES.AWAITING_CONFIRMATION, {pollCount: 0});
-        pollPaymentStatus(1);
+        pollPaymentStatus(0);
       }
 
     })();

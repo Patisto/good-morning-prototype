@@ -20,14 +20,16 @@ router.post('/initiate', publicRateLimit('initiate', config.rateLimitInitiate), 
 }));
 
 router.get('/status/:reference', publicRateLimit('status', config.rateLimitStatus), route(async (req, res) => {
+  console.info('PayChangu payment status requested', { reference: req.params.reference, correlationId: req.get('x-request-id') || null });
   const result = await pool.query(`SELECT p.status,p.amount,p.currency,c.month AS period,p.reference,p.provider_transaction_id,p.paid_at,p.created_at
     FROM payment_attempts p JOIN rent_charges c ON c.id=p.rental_invoice_id WHERE p.reference=$1`, [req.params.reference]);
   check(result.rowCount, 'Payment not found.', 404); const p = result.rows[0];
   let verification = 'not_required';
-  if (['PENDING', 'PROCESSING'].includes(p.status) && Date.now() - new Date(p.created_at).getTime() > 15000) {
+  if (['PENDING', 'PROCESSING'].includes(p.status)) {
     verification = await paymentVerificationService.verifyAndPost(p.reference);
   }
   const latest = await pool.query(`SELECT status,amount,currency, (SELECT month FROM rent_charges WHERE id=rental_invoice_id) AS period, reference AS transaction_reference,paid_at FROM payment_attempts WHERE reference=$1`, [p.reference]);
+  console.info('PayChangu payment status returned', { reference: p.reference, status: latest.rows[0].status, verification, correlationId: req.get('x-request-id') || null });
   res.json({ ...latest.rows[0], verification });
 }));
 export default router;

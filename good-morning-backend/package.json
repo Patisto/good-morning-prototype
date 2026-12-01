@@ -10,7 +10,8 @@
     "migrate": "ts-node src/db/migrate.ts",
     "seed": "ts-node src/seed.ts",
     "reconcile": "ts-node src/commands/reconcile.ts",
-    "test": "node --require ts-node/register --test test/*.test.ts"
+    "test": "node --require ts-node/register --test test/*.test.ts",
+    "test:payment-integration": "node --require ts-node/register --test test/payment.lifecycle.integration.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
