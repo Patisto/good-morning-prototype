@@ -30,7 +30,7 @@ export class PayChanguService {
 
   async createCheckout(input: { reference: string; amount: string; firstName: string; lastName: string; email?: string | null; title?: string; description?: string }) {
     // Drop-in Element extension point: implement a separate client method only if that mode is selected later.
-    const returnUrl = `${config.paychanguReturnUrl}${config.paychanguReturnUrl.includes('?') ? '&' : '?'}ref=${encodeURIComponent(input.reference)}`;
+    const returnUrl = `${config.paychanguReturnUrl}${config.paychanguReturnUrl.includes('?') ? '&' : '?'}tx_ref=${encodeURIComponent(input.reference)}`;
     const body = await this.request('/payment', { method: 'POST', body: JSON.stringify({
       amount: input.amount, currency: config.currency, tx_ref: input.reference,
       first_name: input.firstName, last_name: input.lastName, email: input.email || undefined,

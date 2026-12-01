@@ -21,7 +21,11 @@ app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use('/api/webhooks/paychangu', express.raw({ type: 'application/json', limit: '256kb' }), paychanguWebhookRoutes);
 const frontendOrigins = new Set<string>();
-for (const configured of config.corsOrigins.length ? config.corsOrigins : ['http://localhost:5173']) {
+for (const configured of config.corsOrigins.length ? config.corsOrigins : [
+    'http://localhost:5173',
+    'http://localhost:5500',
+    'http://127.0.0.1:5500',
+]) {
     try {
         const url = new URL(configured.trim());
         frontendOrigins.add(url.origin);

@@ -258,6 +258,17 @@
 <body class="bg-slate-100 text-slate-800 antialiased min-h-screen py-4 px-3 sm:py-8 sm:px-6">
 <!-- Accessible Live Region for Screen Readers -->
 <div aria-atomic="true" aria-live="polite" class="sr-only" id="aria-status-announcer"></div>
+<div aria-labelledby="payment-result-title" aria-modal="true" class="hidden fixed inset-0 z-50 items-center justify-center bg-slate-950/60 p-4" id="payment-result-modal" role="dialog">
+  <section class="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+    <div class="mb-4 flex items-center gap-3">
+      <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-2xl font-bold text-emerald-700" id="payment-result-icon" aria-hidden="true">✓</span>
+      <h2 class="text-xl font-bold text-slate-900" id="payment-result-title">Payment successful</h2>
+    </div>
+    <p class="text-sm leading-6 text-slate-700" id="payment-result-message"></p>
+    <p class="mt-2 break-words text-xs text-slate-500" id="payment-result-detail"></p>
+    <button class="mt-6 w-full rounded-lg bg-teal-700 px-4 py-3 font-semibold text-white hover:bg-teal-800 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:ring-offset-2" id="payment-result-close" type="button">Continue</button>
+  </section>
+</div>
 <!-- BEGIN: Main Page Card Container (Faithful to Wireframe Structure) -->
 <main class="wireframe-container bg-white border border-slate-200 rounded-2xl shadow-sm p-5 sm:p-10 flex flex-col gap-8">
 <!-- BEGIN: Header Section -->
@@ -515,9 +526,13 @@
     (function () {
       'use strict';
 
+      const configuredApiBaseUrl = '__PAYMENT_API_BASE_URL__';
+      const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+      const localApiBaseUrl = `http://${window.location.hostname}:4000/api`;
+
       // --- 1. CONFIGURATION & MOCK DATASTORE ---
       const CONFIG = {
-        API_BASE_URL: '__PAYMENT_API_BASE_URL__',
+        API_BASE_URL: configuredApiBaseUrl.startsWith('__') && isLocalHost ? localApiBaseUrl : configuredApiBaseUrl,
         POLL_INTERVAL_MS: 2500,
         MAX_POLLS: 24,
         CURRENCY: 'MWK',
@@ -547,6 +562,12 @@
       // --- 2. DOM ELEMENT SELECTORS ---
       const els = {
         ariaAnnouncer: document.getElementById('aria-status-announcer'),
+        paymentResultModal: document.getElementById('payment-result-modal'),
+        paymentResultIcon: document.getElementById('payment-result-icon'),
+        paymentResultTitle: document.getElementById('payment-result-title'),
+        paymentResultMessage: document.getElementById('payment-result-message'),
+        paymentResultDetail: document.getElementById('payment-result-detail'),
+        paymentResultClose: document.getElementById('payment-result-close'),
         lookupForm: document.getElementById('lookup-form'),
         phoneInput: document.getElementById('student-phone-input'),
         phoneValidationMsg: document.getElementById('phone-validation-msg'),
@@ -645,6 +666,39 @@
         }
       }
 
+      function showPaymentResult(kind, title, message, detail = '') {
+        const success = kind === 'success';
+        els.paymentResultIcon.textContent = success ? '✓' : '!';
+        els.paymentResultIcon.className = `flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-2xl font-bold ${success ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`;
+        els.paymentResultTitle.textContent = title;
+        els.paymentResultMessage.textContent = message;
+        els.paymentResultDetail.textContent = detail;
+        els.paymentResultModal.classList.remove('hidden');
+        els.paymentResultModal.classList.add('flex');
+        els.paymentResultClose.focus();
+      }
+
+      function hidePaymentResult() {
+        els.paymentResultModal.classList.add('hidden');
+        els.paymentResultModal.classList.remove('flex');
+      }
+
+      function formatPeriod(period) {
+        const match = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+        if (!match) return period || '—';
+        return new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+          .format(new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1)));
+      }
+
+      function formatStatus(status) {
+        return String(status || '—').replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase());
+      }
+
+      function formatPaymentMethod(method) {
+        const value = String(method || '').replaceAll('_', ' ').toLowerCase();
+        return value === 'paychangu' ? 'PayChangu' : value.replace(/\b\w/g, letter => letter.toUpperCase()) || '—';
+      }
+
       // --- 4. STATE TRANSITION MACHINE ---
       function transitionTo(nextState, payload = {}) {
         currentState = nextState;
@@ -713,7 +767,7 @@
             els.summaryId.textContent = activeStudent.regNumber;
             els.summaryRoom.textContent = activeStudent.room;
             els.summaryBlock.textContent = activeStudent.hostelBlock;
-            els.summaryPeriod.textContent = activeStudent.period;
+            els.summaryPeriod.textContent = formatPeriod(activeStudent.period);
             els.summaryAmount.textContent = formatMWK(activeStudent.balanceMWK);
             els.summaryMonthlyRent.textContent = formatMWK(activeStudent.monthlyRent);
             els.summaryPaidPeriod.textContent = formatMWK(activeStudent.amountPaid);
@@ -784,7 +838,7 @@
             els.summaryId.textContent = activeStudent?.regNumber || '-';
             els.summaryRoom.textContent = activeStudent?.room || '-';
             els.summaryBlock.textContent = activeStudent?.hostelBlock || '-';
-            els.summaryPeriod.textContent = payload.rental?.period || '-';
+            els.summaryPeriod.textContent = formatPeriod(payload.rental?.period);
             els.summaryAmount.textContent = formatMWK(Number(payload.rental?.outstanding_balance || 0));
             els.summaryStatus.textContent = 'No payment due';
             els.summaryStatus.className = 'inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 mt-1';
@@ -833,7 +887,7 @@
             els.summaryId.textContent = paidStudent.regNumber || '-';
             els.summaryRoom.textContent = paidStudent.room || '-';
             els.summaryBlock.textContent = paidStudent.hostelBlock || '-';
-            els.summaryPeriod.textContent = paidStudent.period || payload.period || '-';
+            els.summaryPeriod.textContent = formatPeriod(paidStudent.period || payload.period);
             els.summaryAmount.textContent = formatMWK(Number(paidStudent.balanceMWK || 0));
             els.summaryMonthlyRent.textContent = formatMWK(Number(paidStudent.monthlyRent || 0));
             els.summaryPaidPeriod.textContent = formatMWK(Number(paidStudent.amountPaid || 0));
@@ -848,7 +902,7 @@
             els.receiptTimestamp.textContent = new Date().toLocaleString('en-GB');
             const allocationItems = (payload.allocations || []).map(allocation => {
               const item = document.createElement('li');
-              item.textContent = `${allocation.period}: ${formatMWK(Number(allocation.amount))}`;
+              item.textContent = `${formatPeriod(allocation.period)}: ${formatMWK(Number(allocation.amount))}`;
               return item;
             });
             els.receiptAllocations.replaceChildren(...allocationItems);
@@ -859,6 +913,7 @@
             els.summaryStatus.textContent = Number(paidStudent.balanceMWK || 0) > 0 ? 'Payment received · balance remains' : 'Paid through current period';
             els.summaryStatus.className = `inline-flex items-center px-2 py-0.5 rounded text-xs font-bold mt-1 ${Number(paidStudent.balanceMWK || 0) > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}`;
             announceForScreenReaders('Payment successful! Rental clearance receipt has been generated.');
+            showPaymentResult('success', 'Payment successful', `${paidStudent.name}'s rent payment is confirmed for ${formatMWK(Number(payload.amount || 0))}.`, `Reference: ${receiptId}`);
             break;
 
           case STATES.FAILED:
@@ -873,6 +928,7 @@
             } else {
               els.paymentErrorBox.classList.remove('hidden');
               els.paymentErrorMsg.textContent = payload.reason || 'Transaction could not be confirmed. Verify your mobile wallet balance and retry.';
+              showPaymentResult('error', 'Payment not completed', payload.reason || 'The payment could not be completed. You can try again.');
             }
             els.btnPayNow.disabled = !activeStudent;
             els.paymentAmountInput.disabled = !activeStudent;
@@ -927,7 +983,7 @@
         const body = document.createElement('tbody');
         for (const item of schedule) {
           const row = document.createElement('tr'); row.className = 'border-t border-slate-200';
-          for (const value of [item.period, formatMWK(Number(item.rent)), formatMWK(Number(item.paid)), formatMWK(Number(item.balance)), String(item.status).replaceAll('_', ' ').toLowerCase()]) {
+          for (const value of [formatPeriod(item.period), formatMWK(Number(item.rent)), formatMWK(Number(item.paid)), formatMWK(Number(item.balance)), formatStatus(item.status)]) {
             const cell = document.createElement('td'); cell.className = 'py-2 pr-3'; cell.textContent = value; row.appendChild(cell);
           }
           body.appendChild(row);
@@ -943,7 +999,7 @@
         for (const item of history) {
           const row = document.createElement('tr'); row.className = 'border-t border-slate-200';
           const date = item.payment_date ? new Date(item.payment_date).toLocaleDateString('en-GB') : '—';
-          for (const value of [date, item.period, String(item.payment_method).replaceAll('_', ' '), item.reference || '—', formatMWK(Number(item.amount))]) {
+          for (const value of [date, formatPeriod(item.period), formatPaymentMethod(item.payment_method), item.reference || '—', formatMWK(Number(item.amount))]) {
             const cell = document.createElement('td'); cell.className = 'py-2 pr-3'; cell.textContent = value; row.appendChild(cell);
           }
           body.appendChild(row);
@@ -952,7 +1008,7 @@
       }
 
       function allocationDescription(quote) {
-        const lines = (quote.allocation_preview || []).map(line => `${line.period}: ${formatMWK(Number(line.amount))}`);
+        const lines = (quote.allocation_preview || []).map(line => `${formatPeriod(line.period)}: ${formatMWK(Number(line.amount))}`);
         return `${quote.payment_type === 'PARTIAL' ? 'Partial rent payment' : quote.payment_type === 'SETTLEMENT' ? 'Settles the current outstanding balance' : 'Advance rent payment'}\n${lines.join('\n')}`;
       }
 
@@ -1070,6 +1126,14 @@
         pollPaymentStatus(1);
       });
 
+      els.paymentResultClose.addEventListener('click', hidePaymentResult);
+      els.paymentResultModal.addEventListener('click', event => {
+        if (event.target === els.paymentResultModal) hidePaymentResult();
+      });
+      document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !els.paymentResultModal.classList.contains('hidden')) hidePaymentResult();
+      });
+
       // --- 6. EVENT ATTACHMENTS ---
       els.lookupForm.addEventListener('submit', function (event) {
         event.preventDefault();
@@ -1106,7 +1170,8 @@
 
       // Initialize
       transitionTo(STATES.INITIAL);
-      const returnedReference = new URLSearchParams(window.location.search).get('ref') || sessionStorage.getItem('payment_reference');
+      const returnParams = new URLSearchParams(window.location.search);
+      const returnedReference = returnParams.get('tx_ref') || returnParams.get('ref') || sessionStorage.getItem('payment_reference');
       if (returnedReference) {
         activeStudent = readStoredStudent();
         sessionStorage.setItem('payment_reference', returnedReference);
