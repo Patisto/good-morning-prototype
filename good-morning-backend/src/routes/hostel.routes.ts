@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { ensureRentCharges, rentAccount } from '../services/rent';
 import { notifyOwnerOfPayment } from '../services/paymentNotifications';
 import { normalizeMalawiPhone } from '../services/phone';
+import { reflowTenantRentBalances } from '../services/rentPaymentAllocation';
 import { pool } from '../db/pool';
 import { requireAuth, requireSection, requireManager } from '../middleware/auth';
 import { claimRequest, check, date, method, month, number, route, text, today, transaction } from '../utils/http';
@@ -94,6 +95,7 @@ router.post('/payments', manage, route(async (req, res) => {
         await rentAccount(db, tenantId, period, true);
         const charge = await db.query('SELECT id FROM rent_charges WHERE tenant_id=$1 AND month=$2 FOR UPDATE', [tenantId, period]);
         const receipt = await db.query('INSERT INTO rent_receipts(charge_id,amount,payment_method,payment_date,recorded_by) VALUES ($1,$2,$3,$4,$5) RETURNING id', [charge.rows[0].id, amount, paymentMethod, paymentDate, req.user!.id]);
+        await reflowTenantRentBalances(db, tenantId);
         const tenant = await db.query('SELECT first_name,last_name FROM tenants WHERE id=$1', [tenantId]);
         return { id: receipt.rows[0].id, details: `${tenant.rows[0].first_name} ${tenant.rows[0].last_name} · rent ${period}` };
     });
@@ -245,16 +247,27 @@ router.get('/payment-history', route(async (req,res)=>{
 router.post('/charges/:id/receipts/:receiptId/reverse', manage, route(async (req, res) => {
     const reason = text(req.body.reason, 'Reversal reason');
     const receiptId = await transaction(async db => {
-        const receipt = await db.query(`SELECT p.id,p.payment_method,p.payment_attempt_id,p.reversed_at
+        const receipt = await db.query(`SELECT p.id,p.payment_method,p.payment_attempt_id,p.reversed_at,c.tenant_id
             FROM rent_receipts p JOIN rent_charges c ON c.id=p.charge_id
-            WHERE p.id=$1 AND c.id=$2 FOR UPDATE OF c,p`, [req.params.receiptId, req.params.id]);
+            WHERE p.id=$1 AND c.id=$2`, [req.params.receiptId, req.params.id]);
         check(receipt.rowCount, 'Payment receipt not found.', 404);
+        await db.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [receipt.rows[0].tenant_id]);
         if (receipt.rows[0].reversed_at) return receipt.rows[0].id as string;
-        const result = await db.query(`UPDATE rent_receipts SET reversed_at=now(),reversed_by=$2,reversal_reason=$3
-            WHERE id=$1 AND reversed_at IS NULL RETURNING id`, [req.params.receiptId, req.user!.id, reason]);
-        check(result.rowCount, 'This payment has already been reversed.', 409);
-        if (receipt.rows[0].payment_attempt_id) await db.query("UPDATE payment_attempts SET status='REVERSED',failure_reason=$2,updated_at=now() WHERE id=$1 AND status='SUCCEEDED'", [receipt.rows[0].payment_attempt_id, `Manually reversed: ${reason}`]);
-        return result.rows[0].id as string;
+        if (receipt.rows[0].payment_attempt_id) {
+            const attempt = await db.query('SELECT status FROM payment_attempts WHERE id=$1 FOR UPDATE', [receipt.rows[0].payment_attempt_id]);
+            if (attempt.rows[0]?.status === 'REVERSED') return receipt.rows[0].id as string;
+            check(attempt.rows[0]?.status === 'SUCCEEDED', 'Only a completed PayChangu payment can be reversed.', 409);
+            const reversed = await db.query(`UPDATE rent_receipts SET reversed_at=now(),reversed_by=$2,reversal_reason=$3
+                WHERE payment_attempt_id=$1 AND reversed_at IS NULL RETURNING id`, [receipt.rows[0].payment_attempt_id, req.user!.id, reason]);
+            check(reversed.rowCount, 'This payment has already been reversed.', 409);
+            await db.query("UPDATE payment_attempts SET status='REVERSED',failure_reason=$2,updated_at=now() WHERE id=$1 AND status='SUCCEEDED'", [receipt.rows[0].payment_attempt_id, `Manually reversed: ${reason}`]);
+        } else {
+            const reversed = await db.query(`UPDATE rent_receipts SET reversed_at=now(),reversed_by=$2,reversal_reason=$3
+                WHERE id=$1 AND reversed_at IS NULL RETURNING id`, [req.params.receiptId, req.user!.id, reason]);
+            check(reversed.rowCount, 'This payment has already been reversed.', 409);
+        }
+        await reflowTenantRentBalances(db, receipt.rows[0].tenant_id);
+        return receipt.rows[0].id as string;
     });
     res.json({ id: receiptId });
 }));
@@ -264,11 +277,15 @@ router.post('/charges/:id/payments', manage, route(async (req, res) => {
     const payment = await transaction(async (db) => {
         if (!await claimRequest(db, req.body.requestId, req.user!.id, `rent:${req.params.id}`))
             return null;
-        const charge = await db.query(`SELECT c.id,c.month,t.first_name,t.last_name FROM rent_charges c
+        const selectedCharge = await db.query(`SELECT c.id,c.month,c.tenant_id,t.first_name,t.last_name FROM rent_charges c
+            JOIN tenants t ON t.id=c.tenant_id WHERE c.id=$1`, [req.params.id]);
+        check(selectedCharge.rowCount, 'Monthly charge not found.', 404);
+        await db.query('SELECT id FROM tenants WHERE id=$1 FOR UPDATE', [selectedCharge.rows[0].tenant_id]);
+        const charge = await db.query(`SELECT c.id,c.month,c.tenant_id,t.first_name,t.last_name FROM rent_charges c
             JOIN tenants t ON t.id=c.tenant_id WHERE c.id=$1 FOR UPDATE OF c`, [req.params.id]);
-        check(charge.rowCount, 'Monthly charge not found.', 404);
         // Keep every receipt, including overpayments; the balance may become a credit.
         const receipt = await db.query('INSERT INTO rent_receipts(charge_id,amount,payment_method,payment_date,recorded_by) VALUES ($1,$2,$3,$4,$5) RETURNING id', [req.params.id, amount, paymentMethod, paymentDate, req.user!.id]);
+        await reflowTenantRentBalances(db, selectedCharge.rows[0].tenant_id);
         return { id: receipt.rows[0].id, details: `${charge.rows[0].first_name} ${charge.rows[0].last_name} · rent ${charge.rows[0].month}` };
     });
     if (payment) await notifyOwnerOfPayment({ business: 'HOSTEL', amount, paymentMethod, paymentDate, reference: payment.id, details: payment.details });

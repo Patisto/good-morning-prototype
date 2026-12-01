@@ -12,6 +12,8 @@ PAYCHANGU_WEBHOOK_SECRET=dashboard-webhook-secret
 PAYCHANGU_CALLBACK_URL=https://api.example.com/api/webhooks/paychangu
 PAYCHANGU_RETURN_URL=https://payments.example.com/
 PAYMENT_CURRENCY=MWK
+ALLOW_PARTIAL_PAYMENTS=true
+MIN_PAYMENT_AMOUNT=0
 ```
 
 Use test credentials and test mode before production. Configure the dashboard
@@ -33,3 +35,11 @@ using HMAC-SHA-256 and independently queries PayChangu before posting payment.
 Direct Charge requires the merchant account to support the selected operator.
 The backend uses the documented Airtel Money and TNM Mpamba operator reference
 IDs and the charge initialization and verification endpoints.
+
+Public rent payments allow partial payments by default. Set
+`ALLOW_PARTIAL_PAYMENTS=false` only if tenants must pay at least the entire
+outstanding balance; advance rent remains available. `MIN_PAYMENT_AMOUNT` is
+the configured lower bound for a PayChangu payment. `ALLOW_OVERPAYMENT` is a
+separate provider-verification setting for PayChangu reporting an amount above
+the initiated amount; the actual verified amount is then allocated across
+eligible rent periods.

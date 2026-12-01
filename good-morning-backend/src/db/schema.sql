@@ -368,7 +368,7 @@ CREATE TRIGGER tenants_phone_normalized_trigger BEFORE INSERT OR UPDATE OF phone
 ALTER TABLE rent_receipts ADD COLUMN IF NOT EXISTS payment_attempt_id uuid;
 ALTER TABLE rent_receipts DROP CONSTRAINT IF EXISTS rent_receipts_payment_method_check;
 ALTER TABLE rent_receipts ADD CONSTRAINT rent_receipts_payment_method_check CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER','PAYCHANGU'));
-CREATE UNIQUE INDEX IF NOT EXISTS uq_rent_receipts_payment_attempt ON rent_receipts(payment_attempt_id) WHERE payment_attempt_id IS NOT NULL;
+DROP INDEX IF EXISTS uq_rent_receipts_payment_attempt;
 
 CREATE TABLE IF NOT EXISTS payment_attempts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), reference text NOT NULL UNIQUE,
@@ -380,6 +380,7 @@ CREATE TABLE IF NOT EXISTS payment_attempts (
   initiated_ip inet, paid_at timestamptz, expires_at timestamptz NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE payment_attempts ADD COLUMN IF NOT EXISTS verified_amount numeric(12,2);
 ALTER TABLE payment_attempts DROP CONSTRAINT IF EXISTS payment_attempts_status_check;
 ALTER TABLE payment_attempts ADD CONSTRAINT payment_attempts_status_check CHECK (status IN ('PENDING','PROCESSING','SUCCEEDED','REVERSED','FAILED','CANCELLED','EXPIRED'));
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_attempts_provider_transaction ON payment_attempts(provider_transaction_id) WHERE provider_transaction_id IS NOT NULL;
@@ -397,7 +398,12 @@ CREATE TABLE IF NOT EXISTS payment_allocations (
   student_id uuid NOT NULL REFERENCES tenants(id), rental_invoice_id uuid NOT NULL REFERENCES rent_charges(id),
   amount numeric(12,2) NOT NULL CHECK (amount > 0), created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_allocations_attempt ON payment_allocations(payment_attempt_id);
+DROP INDEX IF EXISTS uq_payment_allocations_attempt;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_allocations_attempt_charge ON payment_allocations(payment_attempt_id,rental_invoice_id);
+ALTER TABLE rent_receipts ADD COLUMN IF NOT EXISTS payment_allocation_id uuid REFERENCES payment_allocations(id);
+UPDATE rent_receipts r SET payment_allocation_id=a.id FROM payment_allocations a
+WHERE r.payment_attempt_id=a.payment_attempt_id AND r.charge_id=a.rental_invoice_id AND r.payment_allocation_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_rent_receipts_payment_allocation ON rent_receipts(payment_allocation_id) WHERE payment_allocation_id IS NOT NULL;
 
 -- Authenticated grocery direct-charge payments. Kept separate from public rent
 -- attempts because a grocery payment is posted as a sale only after verification.
