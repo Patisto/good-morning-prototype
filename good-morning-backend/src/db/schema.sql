@@ -163,8 +163,11 @@ CREATE TABLE IF NOT EXISTS restaurant_meal_cards (
   default_charge numeric(12,2) NOT NULL DEFAULT 0,
   business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B')),
   active boolean NOT NULL DEFAULT true,
+  expires_at date,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE restaurant_meal_cards ADD COLUMN IF NOT EXISTS expires_at date;
+UPDATE restaurant_meal_cards SET expires_at=(CURRENT_DATE + INTERVAL '1 month')::date WHERE expires_at IS NULL;
 ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_payment_method_check;
 ALTER TABLE sales ADD CONSTRAINT sales_payment_method_check CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER','CREDIT','MEAL_CARD','PAYCHANGU'));
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS meal_card_id uuid REFERENCES restaurant_meal_cards(id);
@@ -174,6 +177,16 @@ CREATE TABLE IF NOT EXISTS restaurant_meal_card_funding (
   meal_card_id uuid NOT NULL REFERENCES restaurant_meal_cards(id),
   business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B')),
   amount numeric(12,2) NOT NULL,
+  date date NOT NULL,
+  recorded_by text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS restaurant_meal_card_adjustments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  meal_card_id uuid NOT NULL REFERENCES restaurant_meal_cards(id),
+  business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B')),
+  amount numeric(12,2) NOT NULL CHECK (amount <> 0),
+  reason text NOT NULL,
   date date NOT NULL,
   recorded_by text,
   created_at timestamptz NOT NULL DEFAULT now()

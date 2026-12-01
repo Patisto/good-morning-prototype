@@ -32,6 +32,7 @@ const editing = ref(false);
 const savingError = ref('');
 type TenantApplication={id:string;applicant:Record<string,unknown>;preferredRoomId:string|null;status:'PENDING'|'APPROVED'|'DENIED';agreementAcceptedAt:string;agreementSignature:string;createdAt:string};
 const applications=ref<TenantApplication[]>([]), applicationRooms=ref<Record<string,string>>({});
+const selectedApplicationIds=ref<string[]>([]);
 const publicRegistrationUrl=`${window.location.origin}/hostel/register`;
 const publicRentPaymentUrl=(import.meta.env.VITE_PAYMENT_URL || 'https://pay.goodmorningmw.online/').replace(/\/+$/,'')+'/';
 const copiedRegistrationLink=ref(false), applicationSearch=ref(''), applicationStatusFilter=ref<'ALL'|'PENDING'|'APPROVED'|'DENIED'>('PENDING');
@@ -44,10 +45,14 @@ const filteredApplications=computed(()=>applications.value.filter(application=>{
     const matchesSearch=!query||[applicant.firstName,applicant.middleName,applicant.lastName,applicant.phone,applicant.email,applicant.institution,applicant.regNumber].some(value=>String(value??'').toLowerCase().includes(query));
     return matchesStatus&&matchesSearch;
 }));
+const visiblePendingApplicationIds=computed(()=>filteredApplications.value.filter(application=>application.status==='PENDING').map(application=>application.id));
+const selectedPendingApplicationIds=computed(()=>selectedApplicationIds.value.filter(id=>pendingApplications.value.some(application=>application.id===id)));
 async function loadApplications(){applications.value=fromApi<TenantApplication[]>(await api.get('/hostel/applications',auth.token));}
 async function copyRegistrationLink(){try{await navigator.clipboard.writeText(publicRegistrationUrl);copiedRegistrationLink.value=true;window.setTimeout(()=>copiedRegistrationLink.value=false,2500);}catch{const input=document.createElement('textarea');input.value=publicRegistrationUrl;input.style.position='fixed';input.style.opacity='0';document.body.append(input);input.select();document.execCommand('copy');input.remove();copiedRegistrationLink.value=true;window.setTimeout(()=>copiedRegistrationLink.value=false,2500);}}
 async function reviewApplication(application:TenantApplication,decision:'approve'|'deny'){await run(async()=>{if(decision==='approve') await api.post(`/hostel/applications/${application.id}/approve`,{roomId:applicationRooms.value[application.id]||application.preferredRoomId||undefined},auth.token);else await api.post(`/hostel/applications/${application.id}/deny`,{},auth.token);await Promise.all([hostel.hydrate(),loadApplications()]);});}
 async function approveAll(){if(!confirm('Approve all pending applications? Each applicant will be assigned their preferred available room or the next available room.'))return;await run(async()=>{await api.post('/hostel/applications/approve-all',{},auth.token);await Promise.all([hostel.hydrate(),loadApplications()]);});}
+function selectVisiblePending(){selectedApplicationIds.value=[...visiblePendingApplicationIds.value];}
+async function approveSelected(){const ids=[...selectedPendingApplicationIds.value];if(!ids.length)return;if(!confirm(`Approve ${ids.length} selected application${ids.length===1?'':'s'}? Each applicant will be assigned their preferred room, selected room, or the next available room.`))return;await run(async()=>{await api.post('/hostel/applications/approve-selected',{applicationIds:ids,roomIds:Object.fromEntries(ids.map(id=>[id,applicationRooms.value[id]||undefined]))},auth.token);selectedApplicationIds.value=[];await Promise.all([hostel.hydrate(),loadApplications()]);});}
 async function deleteApplication(application:TenantApplication){if(!confirm(`Delete the application record for ${application.applicant.firstName||'this applicant'}? This removes only the application record; an approved tenant will remain in the hostel.`))return;await run(async()=>{await api.delete(`/hostel/applications/${application.id}`,auth.token);applications.value=applications.value.filter(item=>item.id!==application.id);});}
 function applicationStatusTone(status:TenantApplication['status']){return status==='APPROVED'?'success':status==='DENIED'?'danger':'pending';}
 const canManage = computed(() => auth.canManage('hostel'));
@@ -228,7 +233,11 @@ function closeModal() { selectedRoom.value = null; selectedTenant.value = null; 
             <p class="mt-1 text-sm text-ink-muted">Share the registration link with applicants and review their submitted details here.</p>
             <button type="button" class="mt-2 text-sm font-medium text-primary underline" @click="copyRegistrationLink">{{ copiedRegistrationLink ? 'Registration link copied!' : 'Copy registration link' }}</button>
           </div>
-          <button v-if="pendingApplications.length" class="btn" :disabled="busy" @click="approveAll">Approve all pending ({{ pendingApplications.length }})</button>
+          <div v-if="pendingApplications.length" class="flex flex-wrap gap-2">
+            <button class="btn-secondary" :disabled="busy" @click="selectVisiblePending">Select pending shown ({{ visiblePendingApplicationIds.length }})</button>
+            <button v-if="selectedPendingApplicationIds.length" class="btn" :disabled="busy" @click="approveSelected">Approve selected ({{ selectedPendingApplicationIds.length }})</button>
+            <button class="btn-secondary" :disabled="busy" @click="approveAll">Approve all pending ({{ pendingApplications.length }})</button>
+          </div>
         </div>
         <SearchInput v-model="applicationSearch" placeholder="Search applicants by name, phone, email, institution, or ID…" />
         <div class="flex flex-wrap gap-2" aria-label="Filter applications by status">
@@ -239,10 +248,13 @@ function closeModal() { selectedRoom.value = null; selectedTenant.value = null; 
       </section>
       <article v-for="application in filteredApplications" :key="application.id" class="panel space-y-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
-          <div>
+          <div class="flex items-start gap-3">
+            <input v-if="application.status==='PENDING'" v-model="selectedApplicationIds" :value="application.id" type="checkbox" class="mt-1 h-4 w-4 accent-primary" :aria-label="`Select ${application.applicant.firstName||'applicant'} for batch approval`" />
+            <div>
             <h3 class="font-semibold">{{ application.applicant.firstName }} {{ application.applicant.middleName }} {{ application.applicant.lastName }}</h3>
             <p class="text-sm text-ink-muted">{{ application.applicant.phone }} · {{ application.applicant.email || 'No email' }} · {{ application.applicant.institution || 'No institution' }}</p>
             <p class="mt-1 text-xs text-ink-muted">Submitted {{ new Date(application.createdAt).toLocaleString() }} · Signed {{ new Date(application.agreementAcceptedAt).toLocaleString() }}</p>
+            </div>
           </div>
           <StatusPill :tone="applicationStatusTone(application.status)" :label="application.status==='DENIED'?'Rejected':application.status.charAt(0)+application.status.slice(1).toLowerCase()" />
         </div>

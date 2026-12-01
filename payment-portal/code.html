@@ -328,7 +328,7 @@
 </svg>
 <div>
 <p class="font-semibold">No outstanding balance</p>
-<p class="text-emerald-700 mt-0.5">Your rent account is up to date. No payment is required at this time.</p>
+<p class="text-emerald-700 mt-0.5" id="no-balance-message">Your rent account is up to date. No payment is required at this time.</p>
 </div>
 </div>
 <div aria-live="assertive" class="hidden mt-2 p-4 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-sm flex items-start gap-3" id="lookup-error-box">
@@ -393,8 +393,8 @@
 <span class="text-xs font-semibold uppercase tracking-wider text-teal-300">Secure payment</span>
 <span class="payment-method">Airtel Money or TNM Mpamba</span>
 </div>
-<h3 class="text-lg font-bold text-white mt-1">Pay your outstanding rent</h3>
-<p class="text-slate-300 text-xs sm:text-sm mt-1 max-w-lg">
+<h3 class="text-lg font-bold text-white mt-1" id="payment-panel-title">Pay your outstanding rent</h3>
+<p class="text-slate-300 text-xs sm:text-sm mt-1 max-w-lg" id="payment-panel-description">
               You will be redirected to PayChangu to approve the payment with Airtel Money or TNM Mpamba.
             </p>
 <div class="payment-amount-field">
@@ -539,6 +539,7 @@
         lookupBtnText: document.getElementById('lookup-btn-text'),
         noMatchAlert: document.getElementById('no-match-alert'),
         noBalanceAlert: document.getElementById('no-balance-alert'),
+        noBalanceMessage: document.getElementById('no-balance-message'),
         lookupErrorBox: document.getElementById('lookup-error-box'),
         lookupErrorMsg: document.getElementById('lookup-error-message'),
 
@@ -563,6 +564,9 @@
         paymentErrorMsg: document.getElementById('payment-error-message'),
         paymentAmountInput: document.getElementById('payment-amount-input'),
         paymentAmountError: document.getElementById('payment-amount-error'),
+        paymentAmountHint: document.getElementById('payment-amount-hint'),
+        paymentPanelTitle: document.getElementById('payment-panel-title'),
+        paymentPanelDescription: document.getElementById('payment-panel-description'),
 
         // Receipt
         receiptContainer: document.getElementById('receipt-container'),
@@ -650,6 +654,9 @@
             els.paymentAmountInput.disabled = true;
             els.paymentAmountInput.value = '';
             els.paymentAmountInput.removeAttribute('max');
+            els.paymentPanelTitle.textContent = 'Pay your outstanding rent';
+            els.paymentPanelDescription.textContent = 'You will be redirected to PayChangu to approve the payment with Airtel Money or TNM Mpamba.';
+            els.paymentAmountHint.textContent = 'You can pay part or all of your outstanding balance.';
             els.paymentAmountError.textContent = '';
             els.paymentSpinner.classList.add('hidden');
             els.payBtnLabel.textContent = 'Pay with PayChangu';
@@ -697,7 +704,13 @@
             els.btnPayNow.disabled = false;
             els.paymentAmountInput.disabled = false;
             els.paymentAmountInput.max = String(activeStudent.balanceMWK);
+            if (activeStudent.allowOverpayment) els.paymentAmountInput.removeAttribute('max');
             els.paymentAmountInput.value = Number(activeStudent.balanceMWK).toFixed(2);
+            els.paymentPanelTitle.textContent = 'Pay your outstanding rent';
+            els.paymentPanelDescription.textContent = 'You will be redirected to PayChangu to approve the payment with Airtel Money or TNM Mpamba.';
+            els.paymentAmountHint.textContent = activeStudent.allowOverpayment
+              ? 'You can pay part, all, or more than the balance. Any extra will be credited to future rent.'
+              : 'You can pay part or all of your outstanding balance.';
             els.paymentAmountError.textContent = '';
             els.payBtnLabel.textContent = `Pay ${formatMWK(activeStudent.balanceMWK)} with PayChangu`;
             els.paymentStatusBox.classList.add('hidden');
@@ -736,7 +749,8 @@
               room: payload.student.room,
               period: payload.rental.period,
               balanceMWK: Number(payload.rental.outstanding_balance),
-              currency: payload.rental.currency
+              currency: payload.rental.currency,
+              allowOverpayment: Boolean(payload.rental.allow_overpayment)
             } : null;
             els.phoneInput.disabled = false;
             els.btnCheckBalance.disabled = false;
@@ -751,16 +765,33 @@
             els.summaryRoom.textContent = activeStudent?.room || '-';
             els.summaryBlock.textContent = activeStudent?.hostelBlock || '-';
             els.summaryPeriod.textContent = payload.rental?.period || '-';
-            els.summaryAmount.textContent = formatMWK(Number(payload.rental?.outstanding_balance || 0));
-            els.summaryStatus.textContent = 'No payment due';
+            const balance = Number(payload.rental?.outstanding_balance || 0);
+            els.summaryAmount.textContent = balance < 0 ? `Credit ${formatMWK(Math.abs(balance))}` : formatMWK(0);
+            els.summaryStatus.textContent = balance < 0 ? 'Account in credit' : 'No payment due';
             els.summaryStatus.className = 'inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 mt-1';
-            els.btnPayNow.disabled = true;
-            els.paymentAmountInput.disabled = true;
-            els.paymentAmountInput.value = '';
+            const canPayAdvance = Boolean(payload.lookup_token && activeStudent?.allowOverpayment);
+            if (canPayAdvance) {
+              sessionStorage.setItem('lookup_token', payload.lookup_token);
+              activeStudent.monthlyRent = Number(payload.rental?.monthly_rent || 0);
+              els.noBalanceMessage.textContent = balance < 0
+                ? `Your account has ${formatMWK(Math.abs(balance))} in credit. You can make an optional advance payment; it will be added to your rent credit.`
+                : 'Your rent is up to date. You can make an optional advance payment, which will be credited to future rent.';
+              els.btnPayNow.disabled = false;
+              els.paymentAmountInput.disabled = false;
+              els.paymentAmountInput.removeAttribute('max');
+              els.paymentAmountInput.value = Number(payload.rental?.monthly_rent || 0).toFixed(2);
+              els.paymentPanelTitle.textContent = 'Pay rent in advance';
+              els.paymentPanelDescription.textContent = 'This payment will be recorded on your rent account and any amount beyond rent due will remain as credit for future months.';
+              els.paymentAmountHint.textContent = 'Advance payments are optional. Enter the amount you want to pay.';
+            } else {
+              els.btnPayNow.disabled = true;
+              els.paymentAmountInput.disabled = true;
+              els.paymentAmountInput.value = '';
+            }
             els.paymentAmountError.textContent = '';
             els.paymentErrorBox.classList.add('hidden');
             els.receiptContainer.classList.add('hidden');
-            announceForScreenReaders('Your account has no outstanding balance. No payment is due.');
+            announceForScreenReaders(canPayAdvance ? 'Your account has no rent due. You may optionally make an advance payment.' : 'Your account has no outstanding balance. No payment is due.');
             break;
 
           case STATES.PAYMENT_STARTING:
@@ -785,10 +816,12 @@
             els.paymentStatusBox.classList.add('hidden');
             els.paymentErrorBox.classList.add('hidden');
             els.btnPayNow.disabled = true;
-            els.payBtnLabel.textContent = 'Rent Cleared ✓';
+            const paidStudent = payload.student || activeStudent;
+            const paymentAmount = Number(payload.amount || paidStudent?.balanceMWK || 0);
+            const isAdvancePayment = Number(paidStudent?.balanceMWK || 0) <= 0 || paymentAmount > Number(paidStudent?.balanceMWK || 0);
+            els.payBtnLabel.textContent = isAdvancePayment ? 'Advance Payment Received ✓' : 'Rent Payment Received ✓';
 
             // Populate official receipt
-            const paidStudent = payload.student || activeStudent;
             if (!paidStudent) {
               transitionTo(STATES.FAILED, { reason: 'Payment succeeded, but the account details could not be restored.' });
               break;
@@ -798,21 +831,21 @@
             els.summaryRoom.textContent = paidStudent.room || '-';
             els.summaryBlock.textContent = paidStudent.hostelBlock || '-';
             els.summaryPeriod.textContent = paidStudent.period || payload.period || '-';
-            els.summaryAmount.textContent = formatMWK(Number(payload.amount || paidStudent.balanceMWK));
+            els.summaryAmount.textContent = formatMWK(paymentAmount);
             const receiptId = payload.reference || sessionStorage.getItem('payment_reference') || 'Payment confirmed';
 
             els.receiptRef.textContent = receiptId;
             els.receiptPayer.textContent = paidStudent.name;
             els.receiptRoom.textContent = paidStudent.room;
-            els.receiptAmount.textContent = formatMWK(Number(payload.amount || paidStudent.balanceMWK));
+            els.receiptAmount.textContent = formatMWK(paymentAmount);
             els.receiptTimestamp.textContent = new Date().toLocaleString('en-GB');
 
             els.receiptContainer.classList.remove('hidden');
             els.summaryCard.classList.remove('hidden');
             els.summaryPlaceholder.classList.add('hidden');
-            els.summaryStatus.textContent = 'Paid';
+            els.summaryStatus.textContent = isAdvancePayment ? 'Advance payment received' : 'Paid';
             els.summaryStatus.className = 'inline-flex items-center px-2 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 mt-1';
-            announceForScreenReaders('Payment successful! Rental clearance receipt has been generated.');
+            announceForScreenReaders(isAdvancePayment ? 'Advance payment successful. It has been added as rent credit.' : 'Payment successful! Rent payment receipt has been generated.');
             break;
 
           case STATES.FAILED:
@@ -859,13 +892,13 @@
           const response = await fetch(`${CONFIG.API_BASE_URL}/public/rental-payments/lookup`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({phone_number: rawPhone}) });
           const data = await response.json().catch(() => ({}));
           if (response.ok && data.status === 'no_balance') {
-            transitionTo(STATES.NO_BALANCE, { student: data.student, rental: data.rental });
+            transitionTo(STATES.NO_BALANCE, { student: data.student, rental: data.rental, lookup_token: data.lookup_token });
             return;
           }
           if (response.ok && data.error && !data.student) return transitionTo(STATES.NO_MATCH);
           if (!response.ok || !data.student || !data.rental || !data.lookup_token) throw new Error(data.error || (response.status === 404 ? 'The rental payment service could not be found. Check the payment page API URL.' : 'We could not retrieve your rental account.'));
           sessionStorage.setItem('lookup_token', data.lookup_token);
-          const student = { name: data.student.display_name, regNumber: data.student.student_number, hostelBlock: data.student.hostel, room: data.student.room, period: data.rental.period, balanceMWK: Number(data.rental.outstanding_balance), currency: data.rental.currency };
+          const student = { name: data.student.display_name, regNumber: data.student.student_number, hostelBlock: data.student.hostel, room: data.student.room, period: data.rental.period, balanceMWK: Number(data.rental.outstanding_balance), currency: data.rental.currency, allowOverpayment: Boolean(data.rental.allow_overpayment) };
           sessionStorage.setItem('payment_student', JSON.stringify(student));
           transitionTo(STATES.STUDENT_FOUND, { student });
         } catch (error) {
@@ -881,7 +914,7 @@
           els.paymentAmountError.textContent = 'Enter an amount greater than MWK 0.00.';
           return null;
         }
-        if (amount > balance) {
+        if (amount > balance && !activeStudent?.allowOverpayment) {
           els.paymentAmountError.textContent = `Amount cannot exceed ${formatMWK(balance)}.`;
           return null;
         }
@@ -890,7 +923,7 @@
       }
 
       function updatePaymentButtonLabel() {
-        if (!activeStudent || currentState !== STATES.STUDENT_FOUND) return;
+        if (!activeStudent || ![STATES.STUDENT_FOUND, STATES.NO_BALANCE].includes(currentState)) return;
         const amount = Number(els.paymentAmountInput.value);
         els.payBtnLabel.textContent = Number.isFinite(amount) && amount > 0
           ? `Pay ${formatMWK(amount)} with PayChangu`
@@ -898,7 +931,7 @@
       }
 
       async function handlePaymentStart() {
-        if (!activeStudent && currentState !== STATES.STUDENT_FOUND) {
+        if (!activeStudent || ![STATES.STUDENT_FOUND, STATES.NO_BALANCE].includes(currentState)) {
           return;
         }
 

@@ -10,7 +10,7 @@ const router = Router();
 router.post('/lookup', publicRateLimit('lookup-ip', config.rateLimitLookup), publicRateLimit('lookup-phone', config.rateLimitLookup, req => { try { return normalizeMalawiPhone(req.body?.phone_number); } catch { return 'invalid'; } }), route(async (req, res) => {
   const phone = normalizeMalawiPhone(req.body?.phone_number); const result = await lookupService.lookup(phone);
   if (!result) return res.status(200).json({ error: 'We could not find a payable rental account. Please contact the hostel office.' });
-  if (result.status === 'no_balance') return res.status(200).json(result);
+  if ('status' in result && result.status === 'no_balance') return res.status(200).json(result);
   res.json(result);
 }));
 

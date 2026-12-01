@@ -30,11 +30,12 @@ export class LookupService {
       return {
         status: 'no_balance',
         student: { display_name: [t.first_name, t.middle_name, t.last_name].filter(Boolean).join(' '), student_number: t.reg_number || '', hostel: t.hostel || '', room: t.room || '' },
-        rental: { period, currency: config.currency, amount_due: totalMoney(account.expectedAmount, account.openingBalance), amount_paid: totalMoney(account.amountPaid), outstanding_balance: balance },
+        rental: { period, currency: config.currency, amount_due: totalMoney(account.expectedAmount, account.openingBalance), amount_paid: totalMoney(account.amountPaid), outstanding_balance: balance, monthly_rent: totalMoney(account.expectedAmount), allow_overpayment: config.allowOverpayment },
+        ...(config.allowOverpayment && account.chargeId ? { lookup_token: jwt.sign({ sub: t.id, charge: account.chargeId, period, balance }, config.lookupTokenSecret, { expiresIn: config.lookupTokenTtl }) } : {}),
       };
     }
     const token = jwt.sign({ sub: t.id, charge: account.chargeId, period, balance }, config.lookupTokenSecret, { expiresIn: config.lookupTokenTtl });
-    return { student: { display_name: [t.first_name, t.middle_name, t.last_name].filter(Boolean).join(' '), student_number: t.reg_number || '', hostel: t.hostel || '', room: t.room || '' }, rental: { period, currency: config.currency, amount_due: totalMoney(account.expectedAmount, account.openingBalance), amount_paid: totalMoney(account.amountPaid), outstanding_balance: balance }, lookup_token: token };
+    return { student: { display_name: [t.first_name, t.middle_name, t.last_name].filter(Boolean).join(' '), student_number: t.reg_number || '', hostel: t.hostel || '', room: t.room || '' }, rental: { period, currency: config.currency, amount_due: totalMoney(account.expectedAmount, account.openingBalance), amount_paid: totalMoney(account.amountPaid), outstanding_balance: balance, monthly_rent: totalMoney(account.expectedAmount), allow_overpayment: config.allowOverpayment }, lookup_token: token };
   }
 }
 
@@ -58,12 +59,13 @@ export class PaymentInitiationService {
       await db.query('SELECT id FROM rent_charges WHERE tenant_id=$1 AND month=$2 FOR UPDATE', [token.sub, token.period]);
       const account = await rentAccount(db, token.sub, token.period); const current = outstanding(account);
       check(cents(current) === cents(token.balance), 'The balance changed. Please look it up again.');
+      check(cents(current) > 0n || config.allowOverpayment, 'Your account has no balance due. Advance payments are not enabled.');
       // Reuse a checkout only after validating the signed quote against the
       // latest charge. A room rate change can make a previously issued token stale.
       const existing = await db.query(`SELECT reference,checkout_url FROM payment_attempts WHERE student_id=$1 AND rental_invoice_id=$2 AND amount=$3 AND status IN ('PENDING','PROCESSING') AND expires_at>now() ORDER BY created_at DESC LIMIT 1`, [token.sub, token.charge, amount]);
       if (existing.rowCount) return { checkout_url: existing.rows[0].checkout_url as string, reference: existing.rows[0].reference as string };
       const requestedCents = cents(amount), balanceCents = cents(current);
-      check(config.allowPartial || requestedCents === balanceCents, 'Only the outstanding balance may be paid.');
+      check(config.allowPartial || requestedCents === balanceCents || (config.allowOverpayment && requestedCents > balanceCents), 'Only the outstanding balance may be paid.');
       check(requestedCents >= cents(config.minPayment), 'Payment is below the minimum allowed amount.');
       check(config.allowOverpayment || requestedCents <= balanceCents, 'Payment exceeds the outstanding balance.');
       check(account.chargeId, 'No payable rental period found.');
@@ -93,7 +95,7 @@ export class PaymentVerificationService {
     if (!attempt.rowCount) return 'unknown_reference';
     const a = attempt.rows[0]; let verified: ProviderPayment;
     try { verified = await payChangu.verify(reference); } catch { return 'verification_deferred'; }
-    const amountMatches = config.allowOverpayment ? cents(verified.amount) >= cents(a.amount) : cents(verified.amount) === cents(a.amount), identityMatches = verified.txRef === a.reference && verified.currency === a.currency;
+    const amountMatches = cents(verified.amount) === cents(a.amount), identityMatches = verified.txRef === a.reference && verified.currency === a.currency;
     const result = await transaction(async db => {
       const locked = await db.query('SELECT * FROM payment_attempts WHERE id=$1 FOR UPDATE', [a.id]); const row = locked.rows[0];
       if (row.status === 'SUCCEEDED') return 'already_succeeded';

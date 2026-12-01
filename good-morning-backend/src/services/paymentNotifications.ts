@@ -108,21 +108,30 @@ export async function processPaymentNotificationOutbox(): Promise<void> {
 /** Notify active Good Morning super managers after a payment has committed. */
 export async function notifyOwnerOfPayment(payment: PaymentNotification): Promise<void> {
     try {
-        const managers = await pool.query<{ email: string }>(
-            "SELECT email FROM users WHERE active=true AND role='SUPER_MANAGER' ORDER BY created_at, id"
-        );
-        if (!managers.rowCount) {
-            console.warn('Payment notification was not queued: no active SUPER_MANAGER account is configured.');
+        const configuredRecipients = (process.env.PAYMENT_NOTIFICATION_EMAILS || '')
+            .split(',').map(email => email.trim().toLowerCase()).filter(Boolean);
+        const envRecipients = [...new Set(configuredRecipients)];
+        const invalidRecipients = envRecipients.filter(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+        if (invalidRecipients.length) console.warn('Ignoring invalid PAYMENT_NOTIFICATION_EMAILS entries:', invalidRecipients.join(', '));
+        let recipients = envRecipients.filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+        if (!envRecipients.length) {
+            const managers = await pool.query<{ email: string }>(
+                "SELECT email FROM users WHERE active=true AND role='SUPER_MANAGER' ORDER BY created_at, id"
+            );
+            recipients = [...new Set(managers.rows.map(manager => manager.email.trim().toLowerCase()).filter(Boolean))];
+        }
+        if (!recipients.length) {
+            console.warn('Payment notification was not queued: configure PAYMENT_NOTIFICATION_EMAILS or an active SUPER_MANAGER account.');
             return;
         }
 
         const message = paymentEmail(payment);
         const dedupeKey = `${payment.business}:${payment.reference}`;
         const subject = `Payment received · ${payment.business} · MWK ${formatAmount(payment.amount)}`;
-        for (const manager of managers.rows) {
+        for (const recipient of recipients) {
             await pool.query(`INSERT INTO email_outbox(dedupe_key,recipient,subject,text_body,html_body)
                 VALUES($1,$2,$3,$4,$5) ON CONFLICT(dedupe_key,recipient) DO NOTHING`,
-            [dedupeKey, manager.email, subject, message.text, message.html]);
+            [dedupeKey, recipient, subject, message.text, message.html]);
         }
         await processPaymentNotificationOutbox();
     }

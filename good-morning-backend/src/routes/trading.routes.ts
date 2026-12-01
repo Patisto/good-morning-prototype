@@ -99,7 +99,11 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
             res.json({ ...payment.rows[0], verification: result });
         }));
         router.get('/meal-cards', route(async (_req, res) => {
-            const result = await pool.query('SELECT id,customer_name,phone,balance,default_charge,business,active FROM restaurant_meal_cards WHERE business=$1 AND active=true ORDER BY customer_name', [res.locals.business]);
+            const result = await pool.query('SELECT id,customer_name,phone,balance,default_charge,business,active,expires_at FROM restaurant_meal_cards WHERE business=$1 AND active=true AND (expires_at IS NULL OR expires_at>=CURRENT_DATE) ORDER BY customer_name', [res.locals.business]);
+            res.json(result.rows);
+        }));
+        router.get('/meal-cards/manage', requireManager(section), route(async (_req, res) => {
+            const result = await pool.query('SELECT id,customer_name,phone,balance,default_charge,business,active,expires_at FROM restaurant_meal_cards WHERE business=$1 AND active=true ORDER BY customer_name', [res.locals.business]);
             res.json(result.rows);
         }));
         router.post('/meal-cards', requireManager(section), route(async (req, res) => {
@@ -108,14 +112,46 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
             const phone = typeof b.phone === 'string' ? b.phone.slice(0, 100) : '';
             const balance = number(b.balance, 'Prepaid amount');
             const defaultCharge = number(b.defaultCharge, 'Default meal amount');
+            const periodMonths = number(b.periodMonths, 'Validity period', 1);
+            check(Number.isInteger(periodMonths) && periodMonths <= 24, 'Validity period must be a whole number of months up to 24.');
             const card = await transaction(async db => {
                 if (!await claimRequest(db, b.requestId, req.user!.id, `meal-card:${res.locals.business}`)) return null;
-                const created = await db.query('INSERT INTO restaurant_meal_cards(customer_name,phone,balance,default_charge,business) VALUES($1,$2,$3,$4,$5) RETURNING id', [name, phone, balance, defaultCharge, res.locals.business]);
+                const created = await db.query(`INSERT INTO restaurant_meal_cards(customer_name,phone,balance,default_charge,business,expires_at)
+                    VALUES($1,$2,$3,$4,$5,(CURRENT_DATE + ($6 * INTERVAL '1 month'))::date) RETURNING id`, [name, phone, balance, defaultCharge, res.locals.business, periodMonths]);
                 if (balance > 0) await db.query('INSERT INTO restaurant_meal_card_funding(meal_card_id,business,amount,date,recorded_by) VALUES($1,$2,$3,$4,$5)', [created.rows[0].id, res.locals.business, balance, today(), req.user!.name]);
                 return { id: created.rows[0].id, amount: balance };
             });
             if (card?.amount) await notifyOwnerOfPayment({ business: res.locals.business, amount: card.amount, paymentMethod: 'PREPAID', paymentDate: today(), reference: card.id, details: `Initial meal card funding for ${name}` });
             res.json({ id: card?.id ?? null });
+        }));
+        router.post('/meal-cards/:id', requireManager(section), route(async (req, res) => {
+            const b = req.body;
+            const name = text(b.customerName, 'Customer name');
+            const phone = typeof b.phone === 'string' ? b.phone.slice(0, 100) : '';
+            const balance = number(b.balance, 'Prepaid balance');
+            const defaultCharge = number(b.defaultCharge, 'Default meal amount');
+            const expiresAt = date(b.expiresAt);
+            await transaction(async db => {
+                const current = await db.query('SELECT balance FROM restaurant_meal_cards WHERE id=$1 AND business=$2 AND active=true FOR UPDATE', [req.params.id, res.locals.business]);
+                check(current.rowCount, 'Meal card not found.', 404);
+                const difference = Math.round((balance - Number(current.rows[0].balance)) * 100) / 100;
+                await db.query('UPDATE restaurant_meal_cards SET customer_name=$3,phone=$4,balance=$5,default_charge=$6,expires_at=$7 WHERE id=$1 AND business=$2', [req.params.id, res.locals.business, name, phone, balance, defaultCharge, expiresAt]);
+                if (difference !== 0) await db.query('INSERT INTO restaurant_meal_card_adjustments(meal_card_id,business,amount,reason,date,recorded_by) VALUES($1,$2,$3,$4,$5,$6)', [req.params.id, res.locals.business, difference, text(b.balanceReason, 'Balance adjustment reason'), today(), req.user!.name]);
+            });
+            res.json({ ok: true });
+        }));
+        router.post('/meal-cards/:id/renew', requireManager(section), route(async (req, res) => {
+            const periodMonths = req.body.periodMonths === undefined ? 1 : number(req.body.periodMonths, 'Renewal period', 1);
+            check(Number.isInteger(periodMonths) && periodMonths <= 24, 'Renewal period must be a whole number of months up to 24.');
+            const result = await pool.query(`UPDATE restaurant_meal_cards SET expires_at=(GREATEST(COALESCE(expires_at,CURRENT_DATE),CURRENT_DATE) + ($3 * INTERVAL '1 month'))::date
+                WHERE id=$1 AND business=$2 AND active=true RETURNING expires_at`, [req.params.id, res.locals.business, periodMonths]);
+            check(result.rowCount, 'Meal card not found.', 404);
+            res.json({ expiresAt: result.rows[0].expires_at });
+        }));
+        router.delete('/meal-cards/:id', requireManager(section), route(async (req, res) => {
+            const result = await pool.query('UPDATE restaurant_meal_cards SET active=false WHERE id=$1 AND business=$2 AND active=true RETURNING id', [req.params.id, res.locals.business]);
+            check(result.rowCount, 'Meal card not found.', 404);
+            res.json({ ok: true });
         }));
     }
     router.post('/products', requireManager(section), route(async (req, res) => {
@@ -192,7 +228,7 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
             const creditCustomer = payment === 'CREDIT' ? text(req.body.creditCustomer, 'Credit customer') : null;
             if (payment === 'MEAL_CARD') {
                 check(section === 'restaurant' && typeof req.body.mealCardId === 'string', 'Select a restaurant meal card.');
-                const card = await db.query('SELECT id,balance FROM restaurant_meal_cards WHERE id=$1 AND business=$2 AND active=true FOR UPDATE', [req.body.mealCardId, scope]);
+                const card = await db.query('SELECT id,balance FROM restaurant_meal_cards WHERE id=$1 AND business=$2 AND active=true AND (expires_at IS NULL OR expires_at>=CURRENT_DATE) FOR UPDATE', [req.body.mealCardId, scope]);
                 check(card.rowCount, 'Meal card not found.', 404);
                 check(Number(card.rows[0].balance) >= total, 'Meal card has insufficient prepaid balance.');
                 mealCardId = card.rows[0].id;
