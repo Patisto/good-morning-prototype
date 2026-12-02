@@ -28,10 +28,10 @@ const productEditorOpen = ref(false);
 const editedProduct = ref<Product | undefined>();
 const stock = ref({ productId: '', quantity: 0, notes: '' });
 const stockEntryToReverse = ref<(typeof entries.value)[number] | null>(null);
-type MealCard = { id: string; customerName: string; phone: string; balance: number; defaultCharge: number; business: string; expiresAt: string };
-const mealCards = ref<MealCard[]>([]), managedMealCards = ref<MealCard[]>([]), selectedMealCardId = ref(''), chargedTotal = ref<number | null>(null);
-const mealCardDraft = ref({ customerName: '', phone: '', balance: 0, defaultCharge: 0, periodMonths: 1 });
-const mealCardEdit = ref<{ id: string; customerName: string; phone: string; balance: number; defaultCharge: number; expiresAt: string; balanceReason: string } | null>(null);
+type MealCard = { id: string; customerName: string; phone: string; balance: number; business: string; expiresAt: string };
+const mealCards = ref<MealCard[]>([]), managedMealCards = ref<MealCard[]>([]), selectedMealCardId = ref('');
+const mealCardDraft = ref({ customerName: '', phone: '', balance: 0, periodMonths: 1 });
+const mealCardEdit = ref<{ id: string; customerName: string; phone: string; balance: number; expiresAt: string; balanceReason: string } | null>(null);
 const creditCustomer = ref('');
 const paymentSession = ref<{reference:string;checkoutUrl:string;qrDataUrl:string;status:string}|null>(null);
 let paymentPollTimer: ReturnType<typeof setInterval> | undefined;
@@ -67,19 +67,19 @@ const cartValid = computed(() => cart.value.length > 0 && cart.value.every(line 
 }));
 const canSubmitSale = computed(() => !busy.value && cartValid.value
     && (paymentMethod.value !== 'CASH' || Number(cashReceived.value ?? 0) >= cartTotal.value)
-    && (paymentMethod.value !== 'MEAL_CARD' || (!!selectedMealCardId.value && Number(chargedTotal.value) > 0))
+    && (paymentMethod.value !== 'MEAL_CARD' || (!!selectedMealCardId.value && cartTotal.value > 0 && Number(selectedMealCard.value?.balance ?? 0) >= cartTotal.value))
     && (paymentMethod.value !== 'CREDIT' || !!creditCustomer.value.trim()));
 const saleDisabledReason = computed(() => busy.value ? 'Please wait for the current request to finish.'
     : !cart.value.length ? 'Choose at least one in-stock item.'
         : !cartValid.value ? 'Check each quantity against the available stock.'
             : paymentMethod.value === 'CASH' && Number(cashReceived.value ?? 0) < cartTotal.value ? 'Enter the full amount received before recording this cash sale.'
                 : paymentMethod.value === 'MEAL_CARD' && !selectedMealCardId.value ? 'Select a meal card customer.'
-                    : paymentMethod.value === 'MEAL_CARD' && !(Number(chargedTotal.value) > 0) ? 'Enter the meal charge.'
+                    : paymentMethod.value === 'MEAL_CARD' && Number(selectedMealCard.value?.balance ?? 0) < cartTotal.value ? 'The meal card does not have enough balance for these items.'
                         : paymentMethod.value === 'CREDIT' && !creditCustomer.value.trim() ? 'Enter the customer name for this credit sale.' : '');
 const canSell = computed(() => auth.role !== 'ACCOUNTANT' && date.value === today());
 const salePaymentMethods = computed(() => props.section === 'restaurant' ? ['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','CREDIT','MEAL_CARD','PAYCHANGU'] : ['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','CREDIT','PAYCHANGU']);
 const selectedMealCard = computed(() => mealCards.value.find(card => card.id === selectedMealCardId.value));
-function closePaymentScreen(){if(paymentPollTimer)clearInterval(paymentPollTimer);paymentPollTimer=undefined;paymentSession.value=null;cart.value=[];selectedMealCardId.value='';chargedTotal.value=null;creditCustomer.value='';cashReceived.value=null;}
+function closePaymentScreen(){if(paymentPollTimer)clearInterval(paymentPollTimer);paymentPollTimer=undefined;paymentSession.value=null;cart.value=[];selectedMealCardId.value='';creditCustomer.value='';cashReceived.value=null;}
 async function pollPayment(reference:string){try{const state=await api.get<{status:string}>(`${props.section}/payments/${encodeURIComponent(reference)}/status?business=${business.value}`,auth.token);if(state.status==='SUCCEEDED'){if(paymentPollTimer)clearInterval(paymentPollTimer);paymentPollTimer=undefined;if(paymentSession.value?.reference===reference){paymentSession.value.status='Payment confirmed. Sale recorded.';window.setTimeout(()=>{if(paymentSession.value?.reference===reference)closePaymentScreen();},1800);}cart.value=[];cashReceived.value=null;await load();}else if(state.status==='PROCESSING'){if(paymentSession.value?.reference===reference)paymentSession.value.status='Payment received. Confirming with PayChangu…';}else if(!['PENDING'].includes(state.status)){if(paymentSession.value?.reference===reference)paymentSession.value.status=`Payment ${state.status.toLowerCase()}.`;}}catch{if(paymentSession.value?.reference===reference)paymentSession.value.status='Cannot reach the payment service. Keep this screen open and do not charge the customer again while we retry.';}}
 onUnmounted(()=>{if(paymentPollTimer)clearInterval(paymentPollTimer);});
 watch(cartTotal, (total, previous) => {
@@ -98,11 +98,11 @@ async function loadMealCards() {
 async function addMealCard() {
     await run(async () => {
         await api.post(`/restaurant/meal-cards?business=${business.value}`, mealCardDraft.value, auth.token);
-        mealCardDraft.value = { customerName: '', phone: '', balance: 0, defaultCharge: 0, periodMonths: 1 };
+        mealCardDraft.value = { customerName: '', phone: '', balance: 0, periodMonths: 1 };
         await loadMealCards();
     });
 }
-function editMealCard(card: MealCard) { mealCardEdit.value = { id: card.id, customerName: card.customerName, phone: card.phone, balance: card.balance, defaultCharge: card.defaultCharge, expiresAt: card.expiresAt?.slice(0, 10) || today(), balanceReason: '' }; }
+function editMealCard(card: MealCard) { mealCardEdit.value = { id: card.id, customerName: card.customerName, phone: card.phone, balance: card.balance, expiresAt: card.expiresAt?.slice(0, 10) || today(), balanceReason: '' }; }
 async function saveMealCard() {
     const draft = mealCardEdit.value;
     if (!draft) return;
@@ -131,11 +131,10 @@ function add(product: Product) {
 function goToCart() {
     cartForm.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-watch(selectedMealCard, card => { if (card) chargedTotal.value = card.defaultCharge; });
 async function checkout() {
     await run(async () => {
         if (paymentMethod.value !== 'PAYCHANGU') {
-            await sell(cart.value, paymentMethod.value, { chargedTotal: paymentMethod.value === 'MEAL_CARD' && chargedTotal.value !== null ? chargedTotal.value : cartTotal.value, mealCardId: paymentMethod.value === 'MEAL_CARD' ? selectedMealCardId.value : undefined, creditCustomer: paymentMethod.value === 'CREDIT' ? creditCustomer.value : undefined });
+            await sell(cart.value, paymentMethod.value, { mealCardId: paymentMethod.value === 'MEAL_CARD' ? selectedMealCardId.value : undefined, creditCustomer: paymentMethod.value === 'CREDIT' ? creditCustomer.value : undefined });
         } else {
             const endpoint = props.section === 'restaurant'
                 ? `/restaurant/payments/initiate?business=${business.value}`
@@ -150,7 +149,7 @@ async function checkout() {
             paymentPollTimer=setInterval(()=>void pollPayment(initiated.reference),3000);
             return;
         }
-        cart.value = []; selectedMealCardId.value = ''; chargedTotal.value = null; creditCustomer.value = ''; cashReceived.value = null;
+        cart.value = []; selectedMealCardId.value = ''; creditCustomer.value = ''; cashReceived.value = null;
         await load(); if (props.section === 'restaurant') await loadMealCards();
     });
 }
@@ -306,10 +305,7 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
                 <option v-for="card in mealCards" :key="card.id" :value="card.id">{{ card.customerName }} · balance {{ formatMWK(card.balance) }}</option>
               </select>
             </label>
-            <label class="field">Agreed meal charge (MWK)
-              <input v-model.number="chargedTotal" class="input" type="number" min="0.01" step="0.01" required>
-            </label>
-            <p v-if="selectedMealCard" class="text-xs text-ink-muted">Default {{ formatMWK(selectedMealCard.defaultCharge) }} · remaining balance {{ formatMWK(selectedMealCard.balance) }}</p>
+            <p v-if="selectedMealCard" class="text-sm text-ink-muted">The meal card will be charged {{ formatMWK(cartTotal) }} for the products in this cart. Remaining balance: {{ formatMWK(selectedMealCard.balance) }}.</p>
           </template>
           <template v-if="paymentMethod === 'PAYCHANGU'">
             <p class="text-sm text-ink-muted">Show the customer a QR code to scan. They can choose any payment method available in PayChangu checkout.</p>
@@ -317,7 +313,7 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
           <div class="rounded-md bg-paper p-3">
             <p class="text-sm text-ink-muted">Amount due</p>
             <p class="tabular text-2xl font-semibold">
-            {{ formatMWK(paymentMethod === 'MEAL_CARD' && chargedTotal !== null ? chargedTotal : cartTotal) }}
+            {{ formatMWK(cartTotal) }}
             </p>
           </div>
           <template v-if="paymentMethod==='CASH'">
@@ -507,17 +503,16 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
     </template>
     <template v-else-if="tab==='meal-cards' && section==='restaurant'">
       <section class="panel space-y-4">
-        <div><h3 class="font-semibold">Restaurant meal cards</h3><p class="text-sm text-ink-muted">Register prepaid customers, set their default meal charge, and choose how many months the card is valid. Expired cards cannot be used at POS until renewed.</p></div>
-        <form v-if="canManage" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" @submit.prevent="addMealCard">
+        <div><h3 class="font-semibold">Restaurant meal cards</h3><p class="text-sm text-ink-muted">Register prepaid customers and choose how many months the card is valid. Each sale deducts the price of the products selected at POS. Expired cards cannot be used until renewed.</p></div>
+        <form v-if="canManage" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="addMealCard">
           <label class="field">Customer name<input v-model="mealCardDraft.customerName" class="input" required maxlength="500"></label>
           <label class="field">Phone<input v-model="mealCardDraft.phone" class="input" maxlength="100"></label>
           <label class="field">Amount paid in advance (MWK)<input v-model.number="mealCardDraft.balance" class="input" type="number" min="0" step="0.01" required></label>
-          <label class="field">Default meal charge (MWK)<input v-model.number="mealCardDraft.defaultCharge" class="input" type="number" min="0" step="0.01" required></label>
           <label class="field">Valid for (months)<input v-model.number="mealCardDraft.periodMonths" class="input" type="number" min="1" max="24" step="1" required></label>
-          <button class="btn sm:col-span-2 lg:col-span-5" :disabled="busy">Add prepaid customer</button>
+          <button class="btn sm:col-span-2 lg:col-span-4" :disabled="busy">Add prepaid customer</button>
         </form>
         <p v-else class="text-sm text-ink-muted">Ask a manager to register meal card customers.</p>
-        <div class="overflow-x-auto"><table class="data-table"><thead><tr><th>Customer</th><th>Phone</th><th>Default meal charge</th><th>Prepaid balance</th><th>Valid through</th><th v-if="canManage">Actions</th></tr></thead><tbody><tr v-for="card in (canManage ? managedMealCards : mealCards)" :key="card.id"><td>{{ card.customerName }}</td><td>{{ card.phone || '—' }}</td><td>{{ formatMWK(card.defaultCharge) }}</td><td>{{ formatMWK(card.balance) }}</td><td><span :class="card.expiresAt && card.expiresAt < today() ? 'text-danger' : ''">{{ card.expiresAt ? formatDisplayDate(card.expiresAt.slice(0,10)) : 'No expiry' }}</span><span v-if="card.expiresAt && card.expiresAt < today()" class="ml-1 text-xs text-danger">Expired</span></td><td v-if="canManage"><div class="flex flex-wrap gap-1"><button type="button" class="btn-secondary" :disabled="busy" @click="editMealCard(card)">Edit</button><button type="button" class="btn-secondary" :disabled="busy" @click="renewMealCard(card)">Renew 1 month</button><button type="button" class="btn-secondary" :disabled="busy" @click="deleteMealCard(card)">Delete</button></div></td></tr></tbody></table></div>
+        <div class="overflow-x-auto"><table class="data-table"><thead><tr><th>Customer</th><th>Phone</th><th>Prepaid balance</th><th>Valid through</th><th v-if="canManage">Actions</th></tr></thead><tbody><tr v-for="card in (canManage ? managedMealCards : mealCards)" :key="card.id"><td>{{ card.customerName }}</td><td>{{ card.phone || '—' }}</td><td>{{ formatMWK(card.balance) }}</td><td><span :class="card.expiresAt && card.expiresAt < today() ? 'text-danger' : ''">{{ card.expiresAt ? formatDisplayDate(card.expiresAt.slice(0,10)) : 'No expiry' }}</span><span v-if="card.expiresAt && card.expiresAt < today()" class="ml-1 text-xs text-danger">Expired</span></td><td v-if="canManage"><div class="flex flex-wrap gap-1"><button type="button" class="btn-secondary" :disabled="busy" @click="editMealCard(card)">Edit</button><button type="button" class="btn-secondary" :disabled="busy" @click="renewMealCard(card)">Renew 1 month</button><button type="button" class="btn-secondary" :disabled="busy" @click="deleteMealCard(card)">Delete</button></div></td></tr></tbody></table></div>
         <p v-if="!(canManage ? managedMealCards : mealCards).length" class="text-sm text-ink-muted">No meal card customers for this restaurant.</p>
       </section>
       <FormModal v-if="mealCardEdit" title="Edit meal card customer" :busy="busy" @close="mealCardEdit=null">
@@ -525,7 +520,6 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
           <label class="field">Customer name<input v-model="mealCardEdit.customerName" class="input" required maxlength="500"></label>
           <label class="field">Phone<input v-model="mealCardEdit.phone" class="input" maxlength="100"></label>
           <label class="field">Current prepaid balance (MWK)<input v-model.number="mealCardEdit.balance" class="input" type="number" min="0" step="0.01" required></label>
-          <label class="field">Default meal charge (MWK)<input v-model.number="mealCardEdit.defaultCharge" class="input" type="number" min="0" step="0.01" required></label>
           <label class="field sm:col-span-2">Valid through<input v-model="mealCardEdit.expiresAt" class="input" type="date" required></label>
           <label class="field sm:col-span-2">Balance adjustment reason <span class="text-xs text-ink-muted">(required only when changing the balance)</span><input v-model="mealCardEdit.balanceReason" class="input" maxlength="500" placeholder="For example: correcting a data entry mistake"></label>
           <p class="sm:col-span-2 text-xs text-ink-muted">Balance corrections are kept in an adjustment log and do not count as new cash income.</p>

@@ -172,6 +172,18 @@ ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_payment_method_check;
 ALTER TABLE sales ADD CONSTRAINT sales_payment_method_check CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER','CREDIT','MEAL_CARD','PAYCHANGU'));
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS meal_card_id uuid REFERENCES restaurant_meal_cards(id);
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS credit_customer text;
+CREATE TABLE IF NOT EXISTS trading_credit_receipts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id uuid NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+  business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B','GROCERY')),
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  payment_method text NOT NULL CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER')),
+  payment_date date NOT NULL,
+  recorded_by uuid REFERENCES users(id),
+  recorded_by_name text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_trading_credit_receipts_sale ON trading_credit_receipts(sale_id);
 CREATE TABLE IF NOT EXISTS restaurant_meal_card_funding (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   meal_card_id uuid NOT NULL REFERENCES restaurant_meal_cards(id),

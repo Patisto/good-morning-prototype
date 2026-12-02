@@ -34,7 +34,11 @@ type TenantApplication={id:string;applicant:Record<string,unknown>;preferredRoom
 const applications=ref<TenantApplication[]>([]), applicationRooms=ref<Record<string,string>>({});
 const selectedApplicationIds=ref<string[]>([]);
 const publicRegistrationUrl=`${window.location.origin}/hostel/register`;
-const publicRentPaymentUrl=(import.meta.env.VITE_PAYMENT_URL || 'https://pay.goodmorningmw.online/').replace(/\/+$/,'')+'/';
+const configuredPaymentUrl=import.meta.env.VITE_PAYMENT_URL?.trim();
+const localAppHost=['localhost','127.0.0.1','::1'].includes(window.location.hostname);
+const localPaymentUrl=!!configuredPaymentUrl && /^https?:\/\/(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/|$)/i.test(configuredPaymentUrl);
+const paymentUrlBase=localPaymentUrl&&!localAppHost?'https://pay.goodmorningmw.online/':configuredPaymentUrl|| (localAppHost?'http://localhost:5174/':'https://pay.goodmorningmw.online/');
+const publicRentPaymentUrl=`${paymentUrlBase.replace(/\/+$/,'')}/`;
 const copiedRegistrationLink=ref(false), applicationSearch=ref(''), applicationStatusFilter=ref<'ALL'|'PENDING'|'APPROVED'|'DENIED'>('PENDING');
 const pendingApplications=computed(()=>applications.value.filter(a=>a.status==='PENDING'));
 const applicationCounts=computed(()=>({ALL:applications.value.length,PENDING:pendingApplications.value.length,APPROVED:applications.value.filter(a=>a.status==='APPROVED').length,DENIED:applications.value.filter(a=>a.status==='DENIED').length}));

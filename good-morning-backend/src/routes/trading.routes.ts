@@ -39,7 +39,13 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
     router.get('/payment-history', route(async (req,res)=>{
         const period=req.query.month ? month(req.query.month) : null;
         const result=await pool.query(`SELECT s.id,s.business,s.date,s.time,s.total,s.payment_method,s.cashier,s.credit_customer,s.created_at,
-          'COMPLETED'::text AS payment_status,NULL::text AS failure_reason,
+          CASE WHEN s.payment_method<>'CREDIT' THEN 'COMPLETED'
+            WHEN COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0)>=s.total THEN 'PAID'
+            WHEN COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0)>0 THEN 'PARTIALLY_PAID'
+            ELSE 'PENDING' END::text AS payment_status,
+          NULL::text AS failure_reason,
+          GREATEST(s.total-COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0),0) AS credit_balance,
+          COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0) AS credit_paid,
           COALESCE(json_agg(json_build_object('name',i.name,'quantity',i.quantity,'unitPrice',i.unit_price)) FILTER(WHERE i.id IS NOT NULL),'[]') AS items
           FROM sales s LEFT JOIN sale_items i ON i.sale_id=s.id WHERE s.business=$1 AND s.payment_method<>'PAYCHANGU'
             AND ($2::text IS NULL OR to_char(s.date,'YYYY-MM')=$2)
@@ -49,12 +55,33 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
             COALESCE((a.paid_at AT TIME ZONE 'Africa/Blantyre')::date,(a.created_at AT TIME ZONE 'Africa/Blantyre')::date) AS date,
             COALESCE(to_char(a.paid_at AT TIME ZONE 'Africa/Blantyre','HH24:MI'),to_char(a.created_at AT TIME ZONE 'Africa/Blantyre','HH24:MI')) AS time,
             a.amount AS total,'PAYCHANGU'::text AS payment_method,a.cashier,NULL::text AS credit_customer,a.created_at,
-            a.status AS payment_status,a.failure_reason,
+            a.status AS payment_status,a.failure_reason,NULL::numeric AS credit_balance,NULL::numeric AS credit_paid,
             COALESCE((SELECT json_agg(json_build_object('name',si.name,'quantity',si.quantity,'unitPrice',si.unit_price)) FROM sale_items si WHERE si.sale_id=a.sale_id),a.items::json) AS items
           FROM ${section === 'grocery' ? 'grocery_payment_attempts' : 'restaurant_payment_attempts'} a
           WHERE a.business=$1 AND ($2::text IS NULL OR to_char(COALESCE((a.paid_at AT TIME ZONE 'Africa/Blantyre')::date,(a.created_at AT TIME ZONE 'Africa/Blantyre')::date),'YYYY-MM')=$2)
           ORDER BY date DESC,time DESC,created_at DESC`,[res.locals.business,period]);
         res.json(result.rows);
+    }));
+    router.post('/credit-sales/:saleId/repayments', requireManager(section), route(async (req,res)=>{
+        const amount=number(req.body.amount,'Repayment amount',0.01);
+        const paymentMethod=text(req.body.paymentMethod,'Payment method');
+        check(['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER'].includes(paymentMethod),'Choose a supported repayment method.');
+        const paymentDate=date(req.body.paymentDate);
+        check(paymentDate<=today(),'Repayment date cannot be in the future.');
+        const recorded=await transaction(async db=>{
+            if(!await claimRequest(db,req.body.requestId,req.user!.id,`trading-credit:${req.params.saleId}`))return null;
+            const sale=await db.query("SELECT id,total,credit_customer FROM sales WHERE id=$1 AND business=$2 AND payment_method='CREDIT' AND status='COMPLETED' FOR UPDATE",[req.params.saleId,res.locals.business]);
+            check(sale.rowCount,'Unpaid credit sale not found.',404);
+            const prior=await db.query('SELECT COALESCE(SUM(amount),0) AS paid FROM trading_credit_receipts WHERE sale_id=$1',[req.params.saleId]);
+            const balance=Math.round((Number(sale.rows[0].total)-Number(prior.rows[0].paid))*100)/100;
+            check(balance>0,'This credit sale is already paid.',409);
+            check(amount<=balance,'Repayment cannot exceed the remaining credit balance.');
+            const receipt=await db.query(`INSERT INTO trading_credit_receipts(sale_id,business,amount,payment_method,payment_date,recorded_by,recorded_by_name)
+              VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[req.params.saleId,res.locals.business,amount,paymentMethod,paymentDate,req.user!.id,req.user!.name]);
+            return {id:receipt.rows[0].id,customer:sale.rows[0].credit_customer as string|null};
+        });
+        if(recorded) await notifyOwnerOfPayment({business:res.locals.business,amount,paymentMethod,paymentDate,reference:recorded.id,details:`Credit sale repayment${recorded.customer?` from ${recorded.customer}`:''} recorded by ${req.user!.name}`});
+        res.json({ok:true});
     }));
     router.get('/status', route(async (req, res) => {
         const result = await pool.query(inventorySelect, [res.locals.business, date(req.query.date)]);
@@ -99,11 +126,11 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
             res.json({ ...payment.rows[0], verification: result });
         }));
         router.get('/meal-cards', route(async (_req, res) => {
-            const result = await pool.query('SELECT id,customer_name,phone,balance,default_charge,business,active,expires_at FROM restaurant_meal_cards WHERE business=$1 AND active=true AND (expires_at IS NULL OR expires_at>=CURRENT_DATE) ORDER BY customer_name', [res.locals.business]);
+            const result = await pool.query('SELECT id,customer_name,phone,balance,business,active,expires_at FROM restaurant_meal_cards WHERE business=$1 AND active=true AND (expires_at IS NULL OR expires_at>=CURRENT_DATE) ORDER BY customer_name', [res.locals.business]);
             res.json(result.rows);
         }));
         router.get('/meal-cards/manage', requireManager(section), route(async (_req, res) => {
-            const result = await pool.query('SELECT id,customer_name,phone,balance,default_charge,business,active,expires_at FROM restaurant_meal_cards WHERE business=$1 AND active=true ORDER BY customer_name', [res.locals.business]);
+            const result = await pool.query('SELECT id,customer_name,phone,balance,business,active,expires_at FROM restaurant_meal_cards WHERE business=$1 AND active=true ORDER BY customer_name', [res.locals.business]);
             res.json(result.rows);
         }));
         router.post('/meal-cards', requireManager(section), route(async (req, res) => {
@@ -111,13 +138,12 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
             const name = text(b.customerName, 'Customer name');
             const phone = typeof b.phone === 'string' ? b.phone.slice(0, 100) : '';
             const balance = number(b.balance, 'Prepaid amount');
-            const defaultCharge = number(b.defaultCharge, 'Default meal amount');
             const periodMonths = number(b.periodMonths, 'Validity period', 1);
             check(Number.isInteger(periodMonths) && periodMonths <= 24, 'Validity period must be a whole number of months up to 24.');
             const card = await transaction(async db => {
                 if (!await claimRequest(db, b.requestId, req.user!.id, `meal-card:${res.locals.business}`)) return null;
                 const created = await db.query(`INSERT INTO restaurant_meal_cards(customer_name,phone,balance,default_charge,business,expires_at)
-                    VALUES($1,$2,$3,$4,$5,(CURRENT_DATE + ($6 * INTERVAL '1 month'))::date) RETURNING id`, [name, phone, balance, defaultCharge, res.locals.business, periodMonths]);
+                    VALUES($1,$2,$3,0,$4,(CURRENT_DATE + ($5 * INTERVAL '1 month'))::date) RETURNING id`, [name, phone, balance, res.locals.business, periodMonths]);
                 if (balance > 0) await db.query('INSERT INTO restaurant_meal_card_funding(meal_card_id,business,amount,date,recorded_by) VALUES($1,$2,$3,$4,$5)', [created.rows[0].id, res.locals.business, balance, today(), req.user!.name]);
                 return { id: created.rows[0].id, amount: balance };
             });
@@ -129,13 +155,12 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
             const name = text(b.customerName, 'Customer name');
             const phone = typeof b.phone === 'string' ? b.phone.slice(0, 100) : '';
             const balance = number(b.balance, 'Prepaid balance');
-            const defaultCharge = number(b.defaultCharge, 'Default meal amount');
             const expiresAt = date(b.expiresAt);
             await transaction(async db => {
                 const current = await db.query('SELECT balance FROM restaurant_meal_cards WHERE id=$1 AND business=$2 AND active=true FOR UPDATE', [req.params.id, res.locals.business]);
                 check(current.rowCount, 'Meal card not found.', 404);
                 const difference = Math.round((balance - Number(current.rows[0].balance)) * 100) / 100;
-                await db.query('UPDATE restaurant_meal_cards SET customer_name=$3,phone=$4,balance=$5,default_charge=$6,expires_at=$7 WHERE id=$1 AND business=$2', [req.params.id, res.locals.business, name, phone, balance, defaultCharge, expiresAt]);
+                await db.query('UPDATE restaurant_meal_cards SET customer_name=$3,phone=$4,balance=$5,default_charge=0,expires_at=$6 WHERE id=$1 AND business=$2', [req.params.id, res.locals.business, name, phone, balance, expiresAt]);
                 if (difference !== 0) await db.query('INSERT INTO restaurant_meal_card_adjustments(meal_card_id,business,amount,reason,date,recorded_by) VALUES($1,$2,$3,$4,$5,$6)', [req.params.id, res.locals.business, difference, text(b.balanceReason, 'Balance adjustment reason'), today(), req.user!.name]);
             });
             res.json({ ok: true });
@@ -223,7 +248,7 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
                 return null;
             const lines = await pricedLines(db, scope, day, req.body.items);
             const calculatedTotal = Math.round(lines.reduce((sum, line) => sum + Math.round(line.quantity * line.unitPrice * 100), 0)) / 100;
-            const total = payment === 'MEAL_CARD' ? number(req.body.chargedTotal, 'Meal card charge', 0.01) : calculatedTotal;
+            const total = calculatedTotal;
             let mealCardId: string | null = null;
             const creditCustomer = payment === 'CREDIT' ? text(req.body.creditCustomer, 'Credit customer') : null;
             if (payment === 'MEAL_CARD') {
