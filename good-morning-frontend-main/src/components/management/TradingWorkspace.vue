@@ -58,10 +58,6 @@ const selectedStockProduct = computed(() => products.value.find(product => produ
 const stockProducts = computed(() => products.value.filter(product =>
     `${product.name} ${product.category} ${product.unit}`.toLowerCase().includes(stockSearch.value.trim().toLowerCase())
 ));
-const stockSelectedOutsideSearch = computed(() => {
-    const selected = selectedStockProduct.value;
-    return selected && !stockProducts.value.some(product => product.id === selected.id) ? selected : undefined;
-});
 const stockAfterReceipt = computed(() => selectedStockProduct.value
     ? selectedStockProduct.value.currentStock + Math.max(0, Number(stock.value.quantity) || 0)
     : null);
@@ -162,6 +158,10 @@ async function checkout() {
     });
 }
 async function receive() { await run(async () => { await save('/stock', { ...stock.value, date: date.value }); stock.value.quantity = 0; stock.value.notes = ''; await load(); }); }
+function selectStockProduct(product: Product) {
+    stock.value.productId = product.id;
+    stockSearch.value = '';
+}
 async function reverseStockEntry(reason: string) {
     const entry = stockEntryToReverse.value;
     if (!entry || !reason) return;
@@ -420,19 +420,18 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
           <p class="mt-1 text-sm text-ink-muted">Enter a delivery or additional quantity; stock carries forward from prior dates.</p>
         </div>
         <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <label class="field">
-            Search items
-            <input v-model="stockSearch" class="input" type="search" placeholder="Type an item name" aria-label="Search stock items" />
-          </label>
-          <label class="field">
-            Select item
-            <select v-model="stock.productId" class="input" aria-label="Stock item" required>
-              <option disabled value="">Select item</option>
-              <option v-if="stockSelectedOutsideSearch" :value="stockSelectedOutsideSearch.id">{{ stockSelectedOutsideSearch.name }} ({{ stockSelectedOutsideSearch.unit }})</option>
-              <option v-for="p in stockProducts" :key="p.id" :value="p.id">{{ p.name }} ({{ p.unit }})</option>
-              <option v-if="!stockProducts.length && !selectedStockProduct" disabled value="">No matching items</option>
-            </select>
-          </label>
+          <div class="field relative">
+            <label for="stock-item-search">Search and select an item</label>
+            <input id="stock-item-search" v-model="stockSearch" class="input" type="search" autocomplete="off" placeholder="Start typing a product name" aria-label="Search stock items" :aria-expanded="Boolean(stockSearch.trim())" aria-controls="stock-item-suggestions" />
+            <div v-if="stockSearch.trim()" id="stock-item-suggestions" class="absolute z-20 mt-1 max-h-60 w-full overflow-y-auto rounded-md border border-line bg-white p-1 shadow-lg" role="listbox" aria-label="Matching stock items">
+              <button v-for="p in stockProducts" :key="p.id" type="button" class="flex w-full items-center justify-between gap-3 rounded px-3 py-2 text-left hover:bg-paper focus:bg-paper focus:outline-none" role="option" :aria-selected="stock.productId === p.id" @click="selectStockProduct(p)">
+                <span class="min-w-0"><span class="block truncate font-medium">{{ p.name }}</span><span class="block text-xs text-ink-muted">{{ p.category || 'Uncategorised' }} · {{ p.unit }}</span></span>
+                <span class="shrink-0 text-xs text-ink-muted">{{ p.currentStock }} {{ p.unit }} now</span>
+              </button>
+              <p v-if="!stockProducts.length" class="px-3 py-2 text-sm text-ink-muted">No items match “{{ stockSearch }}”.</p>
+            </div>
+            <p v-if="selectedStockProduct" class="mt-1 text-sm text-ink-muted">Selected: <strong class="text-ink">{{ selectedStockProduct.name }}</strong> · {{ selectedStockProduct.unit }}</p>
+          </div>
           <label class="field">
             Quantity received <span v-if="selectedStockProduct">({{ selectedStockProduct.unit }})</span>
             <input v-model.number="stock.quantity" class="input" type="number" min="0.01" step="0.01" required />
