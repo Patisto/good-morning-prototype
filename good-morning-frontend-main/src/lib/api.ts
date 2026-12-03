@@ -48,6 +48,7 @@ async function post<T>(path: string, body: unknown = {}, token?: string | null):
 }
 export const api = {
     get: <T>(path: string, token?: string | null) => request<T>(path, { method: 'GET' }, token),
+    put: <T>(path: string, body: unknown = {}, token?: string | null) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) }, token),
     delete: <T>(path: string, token?: string | null) => request<T>(path, { method: 'DELETE' }, token),
     post,
 };
@@ -66,6 +67,8 @@ export function fromApi<T>(input: unknown): T {
 /** Success is announced only after the server accepts a write, before any refresh. */
 function mutationMessage(path: string, options: RequestInit): string | null {
     if (path.startsWith('/auth/'))
+        return null;
+    if (path === '/users/notification-emails/test')
         return null;
     const body = typeof options.body === 'string' ? JSON.parse(options.body) : {};
     const resource = path.split('?')[0];

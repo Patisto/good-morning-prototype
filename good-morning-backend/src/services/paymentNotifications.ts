@@ -108,20 +108,9 @@ export async function processPaymentNotificationOutbox(): Promise<void> {
 /** Notify active Good Morning super managers after a payment has committed. */
 export async function notifyOwnerOfPayment(payment: PaymentNotification): Promise<void> {
     try {
-        const configuredRecipients = (process.env.PAYMENT_NOTIFICATION_EMAILS || '')
-            .split(',').map(email => email.trim().toLowerCase()).filter(Boolean);
-        const envRecipients = [...new Set(configuredRecipients)];
-        const invalidRecipients = envRecipients.filter(email => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
-        if (invalidRecipients.length) console.warn('Ignoring invalid PAYMENT_NOTIFICATION_EMAILS entries:', invalidRecipients.join(', '));
-        let recipients = envRecipients.filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
-        if (!envRecipients.length) {
-            const managers = await pool.query<{ email: string }>(
-                "SELECT email FROM users WHERE active=true AND role='SUPER_MANAGER' ORDER BY created_at, id"
-            );
-            recipients = [...new Set(managers.rows.map(manager => manager.email.trim().toLowerCase()).filter(Boolean))];
-        }
+        const recipients = await getPaymentNotificationRecipients();
         if (!recipients.length) {
-            console.warn('Payment notification was not queued: configure PAYMENT_NOTIFICATION_EMAILS or an active SUPER_MANAGER account.');
+            console.warn('Payment notification was not queued: configure recipients in Team & roles.');
             return;
         }
 
@@ -139,6 +128,44 @@ export async function notifyOwnerOfPayment(payment: PaymentNotification): Promis
         // Email delivery must not undo a payment already committed.
         console.error('Could not queue payment notification:', error);
     }
+}
+
+/** Saved recipients are authoritative. Until saved settings exist, retain the legacy fallbacks. */
+export async function getPaymentNotificationRecipients(): Promise<string[]> {
+    const saved = await pool.query<{ recipients: string[] }>(
+        'SELECT recipients FROM payment_notification_settings WHERE id=true'
+    );
+    if (saved.rowCount) return saved.rows[0].recipients;
+
+    const configuredRecipients = (process.env.PAYMENT_NOTIFICATION_EMAILS || '')
+        .split(',').map(email => email.trim().toLowerCase()).filter(Boolean);
+    const envRecipients = [...new Set(configuredRecipients)];
+    const valid = envRecipients.filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+    if (valid.length) return valid;
+
+    const managers = await pool.query<{ email: string }>(
+        "SELECT email FROM users WHERE active=true AND role='SUPER_MANAGER' ORDER BY created_at, id"
+    );
+    return [...new Set(managers.rows.map(manager => manager.email.trim().toLowerCase()).filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
+}
+
+export async function sendPaymentNotificationTest(): Promise<{ email: string; sent: boolean; error?: string }[]> {
+    const recipients = await getPaymentNotificationRecipients();
+    const results: { email: string; sent: boolean; error?: string }[] = [];
+    for (const email of recipients) {
+        try {
+            await sendEmail({
+                to: email,
+                subject: 'Good Morning · Test notification',
+                text: 'This is a test email from Good Morning. If you received it, this address is configured to receive system notifications.',
+            });
+            results.push({ email, sent: true });
+        }
+        catch (error) {
+            results.push({ email, sent: false, error: error instanceof Error ? error.message : 'Email could not be sent.' });
+        }
+    }
+    return results;
 }
 
 /** Retry failed payment notification emails on startup and every ten minutes. */

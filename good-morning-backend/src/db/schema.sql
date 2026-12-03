@@ -524,3 +524,11 @@ CREATE TABLE IF NOT EXISTS email_outbox (
   UNIQUE(dedupe_key, recipient)
 );
 CREATE INDEX IF NOT EXISTS idx_email_outbox_due ON email_outbox(status, next_attempt_at);
+
+-- Saved payment notification recipients configured by authorised administrators.
+-- No row means legacy environment/user fallback is still in effect.
+CREATE TABLE IF NOT EXISTS payment_notification_settings (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  recipients text[] NOT NULL DEFAULT '{}',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

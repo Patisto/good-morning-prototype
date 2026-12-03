@@ -27,6 +27,7 @@ const cartItemCount = computed(() => cart.value.length);
 const productEditorOpen = ref(false);
 const editedProduct = ref<Product | undefined>();
 const stock = ref({ productId: '', quantity: 0, notes: '' });
+const stockSearch = ref('');
 const stockEntryToReverse = ref<(typeof entries.value)[number] | null>(null);
 type MealCard = { id: string; customerName: string; phone: string; balance: number; business: string; expiresAt: string };
 const mealCards = ref<MealCard[]>([]), managedMealCards = ref<MealCard[]>([]), selectedMealCardId = ref('');
@@ -54,6 +55,13 @@ const configuredProducts = computed(() => products.value
         return configurationDirection.value === 'asc' ? comparison : -comparison;
     }));
 const selectedStockProduct = computed(() => products.value.find(product => product.id === stock.value.productId));
+const stockProducts = computed(() => products.value.filter(product =>
+    `${product.name} ${product.category} ${product.unit}`.toLowerCase().includes(stockSearch.value.trim().toLowerCase())
+));
+const stockSelectedOutsideSearch = computed(() => {
+    const selected = selectedStockProduct.value;
+    return selected && !stockProducts.value.some(product => product.id === selected.id) ? selected : undefined;
+});
 const stockAfterReceipt = computed(() => selectedStockProduct.value
     ? selectedStockProduct.value.currentStock + Math.max(0, Number(stock.value.quantity) || 0)
     : null);
@@ -413,10 +421,16 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
         </div>
         <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <label class="field">
-            Item
+            Search items
+            <input v-model="stockSearch" class="input" type="search" placeholder="Type an item name" aria-label="Search stock items" />
+          </label>
+          <label class="field">
+            Select item
             <select v-model="stock.productId" class="input" aria-label="Stock item" required>
               <option disabled value="">Select item</option>
-              <option v-for="p in products" :key="p.id" :value="p.id">{{ p.name }} ({{ p.unit }})</option>
+              <option v-if="stockSelectedOutsideSearch" :value="stockSelectedOutsideSearch.id">{{ stockSelectedOutsideSearch.name }} ({{ stockSelectedOutsideSearch.unit }})</option>
+              <option v-for="p in stockProducts" :key="p.id" :value="p.id">{{ p.name }} ({{ p.unit }})</option>
+              <option v-if="!stockProducts.length && !selectedStockProduct" disabled value="">No matching items</option>
             </select>
           </label>
           <label class="field">
