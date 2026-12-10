@@ -458,6 +458,9 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
     <template v-else-if="tab==='payment-history'">
       <TradingPaymentHistory :section="section" :business="business" />
     </template>
+    <template v-else-if="tab==='credits'">
+      <TradingPaymentHistory :section="section" :business="business" credits-only />
+    </template>
     <template v-else-if="tab==='stock'">
       <p class="text-sm text-ink-muted">
           Stock carries forward from the previous day after recorded sales. Enter only new deliveries or additional quantities received today.

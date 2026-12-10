@@ -41,6 +41,7 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
     }));
     router.get('/payment-history', route(async (req,res)=>{
         const period=req.query.month ? month(req.query.month) : null;
+        const creditsOnly=req.query.creditsOnly==='true';
         const result=await pool.query(`SELECT s.id,s.business,s.date,s.time,s.total,s.payment_method,s.cashier,COALESCE(s.credit_customer,(SELECT st.name FROM restaurant_staff st WHERE st.id=s.restaurant_staff_id)) AS credit_customer,s.created_at,
           CASE WHEN s.payment_method NOT IN ('CREDIT','STAFF_MEAL') THEN 'COMPLETED'
             WHEN COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0)>=s.total THEN 'PAID'
@@ -51,6 +52,7 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
           COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0) AS credit_paid,
           COALESCE(json_agg(json_build_object('name',i.name,'quantity',i.quantity,'unitPrice',i.unit_price)) FILTER(WHERE i.id IS NOT NULL),'[]') AS items
           FROM sales s LEFT JOIN sale_items i ON i.sale_id=s.id WHERE s.business=$1 AND s.payment_method<>'PAYCHANGU'
+            AND (NOT $3::boolean OR s.payment_method IN ('CREDIT','STAFF_MEAL'))
             AND ($2::text IS NULL OR to_char(s.date,'YYYY-MM')=$2)
           GROUP BY s.id
           UNION ALL
@@ -61,8 +63,9 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
             a.status AS payment_status,a.failure_reason,NULL::numeric AS credit_balance,NULL::numeric AS credit_paid,
             COALESCE((SELECT json_agg(json_build_object('name',si.name,'quantity',si.quantity,'unitPrice',si.unit_price)) FROM sale_items si WHERE si.sale_id=a.sale_id),a.items::json) AS items
           FROM ${section === 'grocery' ? 'grocery_payment_attempts' : 'restaurant_payment_attempts'} a
-          WHERE a.business=$1 AND ($2::text IS NULL OR to_char(COALESCE((a.paid_at AT TIME ZONE 'Africa/Blantyre')::date,(a.created_at AT TIME ZONE 'Africa/Blantyre')::date),'YYYY-MM')=$2)
-          ORDER BY date DESC,time DESC,created_at DESC`,[res.locals.business,period]);
+          WHERE a.business=$1 AND NOT $3::boolean
+            AND ($2::text IS NULL OR to_char(COALESCE((a.paid_at AT TIME ZONE 'Africa/Blantyre')::date,(a.created_at AT TIME ZONE 'Africa/Blantyre')::date),'YYYY-MM')=$2)
+          ORDER BY date DESC,time DESC,created_at DESC`,[res.locals.business,period,creditsOnly]);
         res.json(result.rows);
     }));
     router.post('/credit-sales/:saleId/repayments', requireManager(section), route(async (req,res)=>{
