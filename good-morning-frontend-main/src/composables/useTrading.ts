@@ -20,19 +20,31 @@ export function useTrading(section: 'restaurant' | 'grocery') {
         reversalReason: string;
         reversedByName: string | null;
     }[]>([]);
+    const adjustments = ref<{
+        id: string;
+        name: string;
+        quantityDelta: number;
+        reason: string;
+        date: string;
+        recordedByName: string | null;
+    }[]>([]);
     const task = useTask();
     const path = (suffix = '') => `/${section}${suffix}?business=${business.value}`;
     const canManage = computed(() => auth.canManage(section));
-    const revenue = computed(() => sales.value.filter(s => s.status === 'COMPLETED').reduce((sum, s) => sum + s.total, 0));
+    const revenue = computed(() => sales.value
+        .filter(s => s.status === 'COMPLETED' && !['CREDIT','STAFF_MEAL','MEAL_CARD'].includes(s.paymentMethod ?? ''))
+        .reduce((sum, s) => sum + s.total, 0));
     async function load() {
         const data = fromApi<{
             products: Product[];
             sales: Sale[];
             entries: typeof entries.value;
+            adjustments: typeof adjustments.value;
         }>(await api.get(`${path()}&date=${date.value}`, auth.token));
         products.value = data.products;
         sales.value = data.sales;
         entries.value = data.entries;
+        adjustments.value = data.adjustments;
     }
     async function save(suffix: string, body: unknown) {
         await api.post(path(suffix), body, auth.token);
@@ -41,17 +53,18 @@ export function useTrading(section: 'restaurant' | 'grocery') {
     async function sell(items: {
         itemId: string;
         quantity: number;
-    }[], paymentMethod: PaymentMethod, extras: { mealCardId?: string; creditCustomer?: string; network?: string; phone?: string } = {}) {
+    }[], paymentMethod: PaymentMethod, extras: { mealCardId?: string; creditCustomer?: string; staffId?: string; network?: string; phone?: string } = {}) {
         await save('/sales', { date: date.value, items, paymentMethod, ...extras });
     }
     watch([business, date], () => {
         products.value = [];
         sales.value = [];
         entries.value = [];
+        adjustments.value = [];
         void task.run(load);
     }, { immediate: true });
     watch(() => route.query.business, value => {
         if (section === 'restaurant' && (value === 'RESTAURANT_A' || value === 'RESTAURANT_B')) business.value = value;
     });
-    return { business, date, products, sales, entries, canManage, revenue, ...task, load, save, remove, sell };
+    return { business, date, products, sales, entries, adjustments, canManage, revenue, ...task, load, save, remove, sell };
 }

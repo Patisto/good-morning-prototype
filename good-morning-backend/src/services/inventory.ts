@@ -9,6 +9,8 @@ export function business(value: unknown): SalesBusiness {
 export const inventorySelect = `SELECT p.*,
   COALESCE((SELECT SUM(e.quantity) FROM stock_entries e WHERE e.product_id=p.id
     AND e.date <= $2::date AND e.reversed_at IS NULL),0) AS received,
+  COALESCE((SELECT SUM(a.quantity_delta) FROM stock_adjustments a WHERE a.product_id=p.id
+    AND a.date <= $2::date),0) AS adjusted,
   COALESCE((SELECT SUM(i.quantity) FROM sale_items i JOIN sales s ON s.id=i.sale_id
     WHERE i.item_id=p.id::text AND s.inventory_tracked AND s.status='COMPLETED'
     AND s.date <= $2::date),0) AS sold
@@ -40,7 +42,7 @@ export async function pricedLines(db: PoolClient, scope: SalesBusiness, date: st
     const products = new Map(result.rows.map(p => [p.id, p]));
     return lines.map(line => {
         const p = products.get(line.itemId)!;
-        check(Number(p.received) - Number(p.sold) >= line.quantity, `Insufficient stock for ${p.name}.`);
+        check(Number(p.received) + Number(p.adjusted) - Number(p.sold) >= line.quantity, `Insufficient stock for ${p.name}.`);
         return { ...line, name: p.name as string, unitPrice: Number(p.selling_price) };
     });
 }

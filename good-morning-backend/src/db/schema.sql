@@ -168,10 +168,26 @@ CREATE TABLE IF NOT EXISTS restaurant_meal_cards (
 );
 ALTER TABLE restaurant_meal_cards ADD COLUMN IF NOT EXISTS expires_at date;
 UPDATE restaurant_meal_cards SET expires_at=(CURRENT_DATE + INTERVAL '1 month')::date WHERE expires_at IS NULL;
+CREATE TABLE IF NOT EXISTS restaurant_staff (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B')),
+  name text NOT NULL,
+  employee_code text,
+  position text NOT NULL DEFAULT '',
+  phone text NOT NULL DEFAULT '',
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(business, employee_code)
+);
+CREATE INDEX IF NOT EXISTS idx_restaurant_staff_active ON restaurant_staff(business,name) WHERE active=true;
 ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_payment_method_check;
-ALTER TABLE sales ADD CONSTRAINT sales_payment_method_check CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER','CREDIT','MEAL_CARD','PAYCHANGU'));
+ALTER TABLE sales ADD CONSTRAINT sales_payment_method_check CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER','CREDIT','MEAL_CARD','PAYCHANGU','STAFF_MEAL'));
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS meal_card_id uuid REFERENCES restaurant_meal_cards(id);
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS credit_customer text;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS restaurant_staff_id uuid REFERENCES restaurant_staff(id);
+CREATE INDEX IF NOT EXISTS idx_sales_meal_card_date ON sales(meal_card_id,date) WHERE meal_card_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_sales_restaurant_staff ON sales(restaurant_staff_id) WHERE restaurant_staff_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS trading_credit_receipts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   sale_id uuid NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
@@ -320,6 +336,16 @@ CREATE TABLE IF NOT EXISTS stock_entries (
   legacy_id uuid UNIQUE,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS stock_adjustments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES business_products(id),
+  date date NOT NULL,
+  quantity_delta numeric(12,2) NOT NULL CHECK (quantity_delta <> 0),
+  reason text NOT NULL,
+  recorded_by uuid REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_stock_adjustments_product_date ON stock_adjustments(product_id,date);
 ALTER TABLE stock_entries ADD COLUMN IF NOT EXISTS reversed_at timestamptz;
 ALTER TABLE stock_entries ADD COLUMN IF NOT EXISTS reversed_by uuid REFERENCES users(id);
 ALTER TABLE stock_entries ADD COLUMN IF NOT EXISTS reversal_reason text NOT NULL DEFAULT '';

@@ -17,13 +17,13 @@ router.get('/', route(async (req, res) => {
         SELECT p.id,'HOSTEL'::text AS business,p.payment_date AS date,'INCOME'::text AS kind,p.amount,
             t.first_name || ' ' || t.last_name || ' · Rent ' || c.month AS description,p.payment_method,''::text AS notes,p.created_at
         FROM rent_receipts p JOIN rent_charges c ON c.id=p.charge_id JOIN tenants t ON t.id=c.tenant_id WHERE p.reversed_at IS NULL
-        UNION ALL SELECT s.id,s.business,s.date,CASE WHEN s.payment_method='CREDIT' THEN 'CREDIT' ELSE 'INCOME' END,
-            CASE WHEN s.payment_method='CREDIT' THEN GREATEST(s.total-COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0),0) ELSE s.total END,
-            'Sale · ' || COALESCE(s.credit_customer || ' · ', '') || COALESCE(s.cashier,'Unknown cashier'),s.payment_method,'',s.created_at
-        FROM sales s WHERE s.status='COMPLETED' AND s.payment_method<>'MEAL_CARD'
-          AND (s.payment_method<>'CREDIT' OR s.total>COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0))
-        UNION ALL SELECT cr.id,cr.business,cr.payment_date,'INCOME',cr.amount,'Credit repayment · ' || COALESCE(s.credit_customer,'Customer'),cr.payment_method,'',cr.created_at
-        FROM trading_credit_receipts cr JOIN sales s ON s.id=cr.sale_id
+        UNION ALL SELECT s.id,s.business,s.date,CASE WHEN s.payment_method IN ('CREDIT','STAFF_MEAL') THEN 'CREDIT' ELSE 'INCOME' END,
+            CASE WHEN s.payment_method IN ('CREDIT','STAFF_MEAL') THEN GREATEST(s.total-COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0),0) ELSE s.total END,
+            'Sale · ' || COALESCE(s.credit_customer,st.name) || CASE WHEN s.credit_customer IS NOT NULL OR st.name IS NOT NULL THEN ' · ' ELSE '' END || COALESCE(s.cashier,'Unknown cashier'),s.payment_method,'',s.created_at
+        FROM sales s LEFT JOIN restaurant_staff st ON st.id=s.restaurant_staff_id WHERE s.status='COMPLETED' AND s.payment_method<>'MEAL_CARD'
+          AND (s.payment_method NOT IN ('CREDIT','STAFF_MEAL') OR s.total>COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0))
+        UNION ALL SELECT cr.id,cr.business,cr.payment_date,'INCOME',cr.amount,'Credit repayment · ' || COALESCE(s.credit_customer,st.name,'Customer'),cr.payment_method,'',cr.created_at
+        FROM trading_credit_receipts cr JOIN sales s ON s.id=cr.sale_id LEFT JOIN restaurant_staff st ON st.id=s.restaurant_staff_id
         UNION ALL SELECT f.id,f.business,f.date,'INCOME',f.amount,'Meal card prepaid · ' || c.customer_name,'MEAL_CARD','',f.created_at
         FROM restaurant_meal_card_funding f JOIN restaurant_meal_cards c ON c.id=f.meal_card_id
         UNION ALL SELECT e.id,e.business,e.date,'EXPENSE',e.amount,e.description,e.payment_method,COALESCE(e.notes,''),e.created_at FROM expenses e

@@ -15,7 +15,7 @@ const props = defineProps<{
 }>();
 const auth = useAuthStore();
 const route = useRoute();
-const { business, date, products, sales, entries, canManage, revenue, busy, error, run, load, save, remove, sell } = useTrading(props.section);
+const { business, date, products, sales, entries, adjustments, canManage, revenue, busy, error, run, load, save, remove, sell } = useTrading(props.section);
 const tab = ref(String(route.query.tab || 'sales')), search = ref(''), paymentMethod = ref<PaymentMethod>('CASH');
 watch(() => route.query.tab, value => { tab.value = String(value || 'sales'); });
 const cart = ref<{
@@ -28,9 +28,15 @@ const productEditorOpen = ref(false);
 const editedProduct = ref<Product | undefined>();
 const stock = ref({ productId: '', quantity: 0, notes: '' });
 const stockSearch = ref('');
+const stockAdjustment = ref<{productId:string;quantity:number|null;reason:string}|null>(null);
 const stockEntryToReverse = ref<(typeof entries.value)[number] | null>(null);
 type MealCard = { id: string; customerName: string; phone: string; balance: number; business: string; expiresAt: string };
 const mealCards = ref<MealCard[]>([]), managedMealCards = ref<MealCard[]>([]), selectedMealCardId = ref('');
+type RestaurantStaff = {id:string;name:string;employeeCode:string|null;position:string;phone:string;business:string;active?:boolean;outstandingBalance?:number};
+const restaurantStaff = ref<RestaurantStaff[]>([]), managedRestaurantStaff=ref<RestaurantStaff[]>([]), selectedStaffId = ref('');
+const staffDraft = ref({name:'',employeeCode:'',position:'',phone:''}), staffEditId = ref('');
+type MealCardHistory = {customer:string;history:{id:string;date:string;time:string;total:number;cashier:string;items:{name:string;quantity:number;unitPrice:number}[]}[]};
+const mealCardHistory = ref<MealCardHistory|null>(null);
 const mealCardDraft = ref({ customerName: '', phone: '', balance: 0, periodMonths: 1 });
 const mealCardEdit = ref<{ id: string; customerName: string; phone: string; balance: number; expiresAt: string; balanceReason: string } | null>(null);
 const creditCustomer = ref('');
@@ -72,17 +78,20 @@ const cartValid = computed(() => cart.value.length > 0 && cart.value.every(line 
 const canSubmitSale = computed(() => !busy.value && cartValid.value
     && (paymentMethod.value !== 'CASH' || Number(cashReceived.value ?? 0) >= cartTotal.value)
     && (paymentMethod.value !== 'MEAL_CARD' || (!!selectedMealCardId.value && cartTotal.value > 0 && Number(selectedMealCard.value?.balance ?? 0) >= cartTotal.value))
-    && (paymentMethod.value !== 'CREDIT' || !!creditCustomer.value.trim()));
+    && (paymentMethod.value !== 'CREDIT' || !!creditCustomer.value.trim())
+    && (paymentMethod.value !== 'STAFF_MEAL' || !!selectedStaffId.value));
 const saleDisabledReason = computed(() => busy.value ? 'Please wait for the current request to finish.'
     : !cart.value.length ? 'Choose at least one in-stock item.'
         : !cartValid.value ? 'Check each quantity against the available stock.'
             : paymentMethod.value === 'CASH' && Number(cashReceived.value ?? 0) < cartTotal.value ? 'Enter the full amount received before recording this cash sale.'
                 : paymentMethod.value === 'MEAL_CARD' && !selectedMealCardId.value ? 'Select a meal card customer.'
                     : paymentMethod.value === 'MEAL_CARD' && Number(selectedMealCard.value?.balance ?? 0) < cartTotal.value ? 'The meal card does not have enough balance for these items.'
-                        : paymentMethod.value === 'CREDIT' && !creditCustomer.value.trim() ? 'Enter the customer name for this credit sale.' : '');
+                        : paymentMethod.value === 'CREDIT' && !creditCustomer.value.trim() ? 'Enter the customer name for this credit sale.'
+                            : paymentMethod.value === 'STAFF_MEAL' && !selectedStaffId.value ? 'Select the staff member who ate.' : '');
 const canSell = computed(() => auth.role !== 'ACCOUNTANT' && date.value === today());
-const salePaymentMethods = computed(() => props.section === 'restaurant' ? ['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','CREDIT','MEAL_CARD','PAYCHANGU'] : ['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','CREDIT','PAYCHANGU']);
+const salePaymentMethods = computed(() => props.section === 'restaurant' ? ['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','CREDIT','MEAL_CARD','STAFF_MEAL','PAYCHANGU'] : ['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','CREDIT','PAYCHANGU']);
 const selectedMealCard = computed(() => mealCards.value.find(card => card.id === selectedMealCardId.value));
+const selectedRestaurantStaff = computed(() => restaurantStaff.value.find(staff => staff.id === selectedStaffId.value));
 function closePaymentScreen(){if(paymentPollTimer)clearInterval(paymentPollTimer);paymentPollTimer=undefined;paymentSession.value=null;cart.value=[];selectedMealCardId.value='';creditCustomer.value='';cashReceived.value=null;}
 async function pollPayment(reference:string){try{const state=await api.get<{status:string}>(`${props.section}/payments/${encodeURIComponent(reference)}/status?business=${business.value}`,auth.token);if(state.status==='SUCCEEDED'){if(paymentPollTimer)clearInterval(paymentPollTimer);paymentPollTimer=undefined;if(paymentSession.value?.reference===reference){paymentSession.value.status='Payment confirmed. Sale recorded.';window.setTimeout(()=>{if(paymentSession.value?.reference===reference)closePaymentScreen();},1800);}cart.value=[];cashReceived.value=null;await load();}else if(state.status==='PROCESSING'){if(paymentSession.value?.reference===reference)paymentSession.value.status='Payment received. Confirming with PayChangu…';}else if(!['PENDING'].includes(state.status)){if(paymentSession.value?.reference===reference)paymentSession.value.status=`Payment ${state.status.toLowerCase()}.`;}}catch{if(paymentSession.value?.reference===reference)paymentSession.value.status='Cannot reach the payment service. Keep this screen open and do not charge the customer again while we retry.';}}
 onUnmounted(()=>{if(paymentPollTimer)clearInterval(paymentPollTimer);});
@@ -98,6 +107,32 @@ async function loadMealCards() {
     mealCards.value = fromApi<MealCard[]>(available);
     managedMealCards.value = canManage.value ? fromApi<MealCard[]>(managed) : [];
     if (selectedMealCardId.value && !mealCards.value.some(card => card.id === selectedMealCardId.value)) selectedMealCardId.value = '';
+}
+async function loadRestaurantStaff() {
+    if(props.section!=='restaurant')return;
+    const requests:Promise<unknown>[]=[api.get(`/restaurant/staff?business=${business.value}`,auth.token)];
+    if(canManage.value)requests.push(api.get(`/restaurant/staff/manage?business=${business.value}`,auth.token));
+    const [active,managed]=await Promise.all(requests);
+    restaurantStaff.value=fromApi<RestaurantStaff[]>(active);
+    managedRestaurantStaff.value=canManage.value?fromApi<RestaurantStaff[]>(managed):[];
+    if(selectedStaffId.value&&!restaurantStaff.value.some(staff=>staff.id===selectedStaffId.value))selectedStaffId.value='';
+}
+async function loadMealCardHistory(card:MealCard) {
+    await run(async()=>{mealCardHistory.value=fromApi<MealCardHistory>(await api.get(`/restaurant/meal-cards/${card.id}/history?business=${business.value}`,auth.token));});
+}
+function editStaff(staff?:RestaurantStaff){
+    staffEditId.value=staff?.id??'';
+    staffDraft.value=staff?{name:staff.name,employeeCode:staff.employeeCode??'',position:staff.position,phone:staff.phone}:{name:'',employeeCode:'',position:'',phone:''};
+}
+async function saveStaff(){
+    await run(async()=>{await api.post(`/restaurant/staff?business=${business.value}`,{...staffDraft.value,id:staffEditId.value||undefined},auth.token);staffDraft.value={name:'',employeeCode:'',position:'',phone:''};staffEditId.value='';await loadRestaurantStaff();});
+}
+async function removeStaff(staff:RestaurantStaff){
+    if(!confirm(`Deactivate ${staff.name}? They will no longer be selectable for staff meals; existing meal bills will remain in history.`))return;
+    await run(async()=>{await api.delete(`/restaurant/staff/${staff.id}?business=${business.value}`,auth.token);await loadRestaurantStaff();});
+}
+async function activateStaff(staff:RestaurantStaff){
+    await run(async()=>{await api.post(`/restaurant/staff/${staff.id}/activate?business=${business.value}`,{},auth.token);await loadRestaurantStaff();});
 }
 async function addMealCard() {
     await run(async () => {
@@ -120,8 +155,8 @@ async function deleteMealCard(card: MealCard) {
     if (!confirm(`Delete ${card.customerName}'s meal card? Its remaining balance is ${formatMWK(card.balance)}. It will be removed from POS and cannot be used again; old sales and funding records will remain in reports.`)) return;
     await run(async () => { await api.delete(`/restaurant/meal-cards/${card.id}?business=${business.value}`, auth.token); await loadMealCards(); });
 }
-watch([business, date], () => { cart.value = []; cashReceived.value = null; productEditorOpen.value = false; stock.value = { productId: '', quantity: 0, notes: '' }; stockEntryToReverse.value = null; salesReceiptsOpen.value = false; stockReceiptsOpen.value = false; if (props.section === 'restaurant') void loadMealCards(); });
-watch(business, () => { if (props.section === 'restaurant') void loadMealCards(); }, { immediate: true });
+watch([business, date], () => { cart.value = []; cashReceived.value = null; selectedStaffId.value='';productEditorOpen.value = false; stock.value = { productId: '', quantity: 0, notes: '' };stockAdjustment.value=null;stockSearch.value=''; stockEntryToReverse.value = null; salesReceiptsOpen.value = false; stockReceiptsOpen.value = false; if (props.section === 'restaurant') void loadMealCards(); });
+watch(business, () => { if (props.section === 'restaurant') {void loadMealCards();void loadRestaurantStaff();} }, { immediate: true });
 watch([tab, date], async ([activeTab]) => { if (activeTab === 'stock') { await run(load); await nextTick(); } });
 function add(product: Product) {
     const line = cart.value.find(l => l.itemId === product.id);
@@ -138,7 +173,7 @@ function goToCart() {
 async function checkout() {
     await run(async () => {
         if (paymentMethod.value !== 'PAYCHANGU') {
-            await sell(cart.value, paymentMethod.value, { mealCardId: paymentMethod.value === 'MEAL_CARD' ? selectedMealCardId.value : undefined, creditCustomer: paymentMethod.value === 'CREDIT' ? creditCustomer.value : undefined });
+            await sell(cart.value, paymentMethod.value, { mealCardId: paymentMethod.value === 'MEAL_CARD' ? selectedMealCardId.value : undefined, creditCustomer: paymentMethod.value === 'CREDIT' ? creditCustomer.value : undefined, staffId:paymentMethod.value==='STAFF_MEAL'?selectedStaffId.value:undefined });
         } else {
             const endpoint = props.section === 'restaurant'
                 ? `/restaurant/payments/initiate?business=${business.value}`
@@ -153,11 +188,17 @@ async function checkout() {
             paymentPollTimer=setInterval(()=>void pollPayment(initiated.reference),3000);
             return;
         }
-        cart.value = []; selectedMealCardId.value = ''; creditCustomer.value = ''; cashReceived.value = null;
+        cart.value = []; selectedMealCardId.value = '';selectedStaffId.value=''; creditCustomer.value = ''; cashReceived.value = null;
         await load(); if (props.section === 'restaurant') await loadMealCards();
     });
 }
 async function receive() { await run(async () => { await save('/stock', { ...stock.value, date: date.value }); stock.value.quantity = 0; stock.value.notes = ''; await load(); }); }
+function editStock(product:Product){stockAdjustment.value={productId:product.id,quantity:product.currentStock,reason:''};}
+async function saveStockAdjustment(){
+    const draft=stockAdjustment.value;
+    if(!draft||draft.quantity===null)return;
+    await run(async()=>{await save('/stock/adjustments',{productId:draft.productId,quantity:draft.quantity,date:date.value,reason:draft.reason});stockAdjustment.value=null;await load();});
+}
 function selectStockProduct(product: Product) {
     stock.value.productId = product.id;
     stockSearch.value = '';
@@ -302,7 +343,7 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
           <p v-if="!cart.length" class="text-sm text-ink-muted">
             Select an item to start a sale.
           </p>
-          <fieldset class="space-y-2"><legend class="text-sm font-medium">Payment method</legend><div class="grid grid-cols-2 gap-2 sm:grid-cols-3"> <button v-for="m in salePaymentMethods" :key="m" type="button" class="min-h-11 rounded-md border px-3 text-sm font-medium" :class="paymentMethod===m ? 'border-primary bg-primary-light text-primary-dark' : 'border-line bg-surface'" :aria-pressed="paymentMethod===m" @click="paymentMethod=m as PaymentMethod">{{ m === 'CREDIT' ? 'Credit' : m === 'MEAL_CARD' ? 'Meal card' : m.replaceAll('_',' ') }}</button></div></fieldset>
+          <fieldset class="space-y-2"><legend class="text-sm font-medium">Payment method</legend><div class="grid grid-cols-2 gap-2 sm:grid-cols-3"> <button v-for="m in salePaymentMethods" :key="m" type="button" class="min-h-11 rounded-md border px-3 text-sm font-medium" :class="paymentMethod===m ? 'border-primary bg-primary-light text-primary-dark' : 'border-line bg-surface'" :aria-pressed="paymentMethod===m" @click="paymentMethod=m as PaymentMethod">{{ m === 'CREDIT' ? 'Credit' : m === 'MEAL_CARD' ? 'Meal card' : m === 'STAFF_MEAL' ? 'Staff meal' : m.replaceAll('_',' ') }}</button></div></fieldset>
           <label v-if="paymentMethod === 'CREDIT'" class="field">Customer name for credit
             <input v-model="creditCustomer" class="input" required maxlength="500" placeholder="Who will pay later?">
           </label>
@@ -315,6 +356,13 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
             </label>
             <p v-if="selectedMealCard" class="text-sm text-ink-muted">The meal card will be charged {{ formatMWK(cartTotal) }} for the products in this cart. Remaining balance: {{ formatMWK(selectedMealCard.balance) }}.</p>
           </template>
+          <label v-if="paymentMethod === 'STAFF_MEAL'" class="field">Staff member who ate
+            <select v-model="selectedStaffId" class="input" required>
+              <option value="">Select staff member</option>
+              <option v-for="staff in restaurantStaff" :key="staff.id" :value="staff.id">{{ staff.name }}{{ staff.employeeCode ? ` · ${staff.employeeCode}` : '' }}</option>
+            </select>
+          </label>
+          <p v-if="paymentMethod === 'STAFF_MEAL'" class="text-sm text-ink-muted">This records the selected items as a staff meal bill owed by the employee. Record repayment from Payment history when paid.</p>
           <template v-if="paymentMethod === 'PAYCHANGU'">
             <p class="text-sm text-ink-muted">Show the customer a QR code to scan. They can choose any payment method available in PayChangu checkout.</p>
           </template>
@@ -449,6 +497,14 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
           <button class="btn" :disabled="busy || !stock.productId || Number(stock.quantity) <= 0">Receive stock</button>
         </div>
       </form>
+      <form v-if="canManage && stockAdjustment" class="panel space-y-3" @submit.prevent="saveStockAdjustment">
+        <div><h3 class="font-semibold">Edit stock · {{ products.find(p=>p.id===stockAdjustment?.productId)?.name }}</h3><p class="text-sm text-ink-muted">Set the physical quantity on {{ formatDisplayDate(date) }}. This creates a correction entry and preserves the stock history.</p></div>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="field">New quantity on hand<input v-model.number="stockAdjustment.quantity" class="input" type="number" min="0" :step="section==='grocery' ? 1 : 0.01" required></label>
+          <label class="field">Reason for correction<input v-model="stockAdjustment.reason" class="input" maxlength="500" required placeholder="For example: physical stock count"></label>
+        </div>
+        <div class="flex justify-end gap-2"><button type="button" class="btn-secondary" :disabled="busy" @click="stockAdjustment=null">Cancel</button><button class="btn" :disabled="busy || stockAdjustment.quantity===null">{{ busy ? 'Saving…' : 'Save stock correction' }}</button></div>
+      </form>
       <div class="overflow-x-auto">
         <table class="data-table">
           <thead>
@@ -468,6 +524,7 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
               <th>
                 Remaining
               </th>
+              <th v-if="canManage">Action</th>
             </tr>
           </thead>
           <tbody>
@@ -488,6 +545,7 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
                 <span class="tabular">{{ p.currentStock }} {{ p.unit }}</span>
                 <span v-if="p.currentStock<=p.lowStockLevel" class="ml-2 inline-flex rounded bg-pending-light px-2 py-0.5 text-xs font-medium text-pending">Low stock</span>
               </td>
+              <td v-if="canManage"><button type="button" class="btn-secondary" :disabled="busy" @click="editStock(p)">Edit stock</button></td>
             </tr>
           </tbody>
         </table>
@@ -513,6 +571,12 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
         </p>
         </div>
       </section>
+      <section v-if="adjustments.length" class="panel space-y-3">
+        <h3 class="font-semibold">Stock corrections · {{ formatDisplayDate(date) }}</h3>
+        <div v-for="adjustment in adjustments" :key="adjustment.id" class="flex flex-wrap items-center justify-between gap-3 border-b border-line py-2 text-sm last:border-0">
+          <div><p class="font-medium">{{ adjustment.name }} · {{ adjustment.quantityDelta > 0 ? '+' : '' }}{{ adjustment.quantityDelta }}</p><p class="text-xs text-ink-muted">{{ adjustment.reason }} · Recorded by {{ adjustment.recordedByName || 'System' }}</p></div>
+        </div>
+      </section>
     </template>
     <template v-else-if="tab==='meal-cards' && section==='restaurant'">
       <section class="panel space-y-4">
@@ -525,7 +589,7 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
           <button class="btn sm:col-span-2 lg:col-span-4" :disabled="busy">Add prepaid customer</button>
         </form>
         <p v-else class="text-sm text-ink-muted">Ask a manager to register meal card customers.</p>
-        <div class="overflow-x-auto"><table class="data-table"><thead><tr><th>Customer</th><th>Phone</th><th>Prepaid balance</th><th>Valid through</th><th v-if="canManage">Actions</th></tr></thead><tbody><tr v-for="card in (canManage ? managedMealCards : mealCards)" :key="card.id"><td>{{ card.customerName }}</td><td>{{ card.phone || '—' }}</td><td>{{ formatMWK(card.balance) }}</td><td><span :class="card.expiresAt && card.expiresAt < today() ? 'text-danger' : ''">{{ card.expiresAt ? formatDisplayDate(card.expiresAt.slice(0,10)) : 'No expiry' }}</span><span v-if="card.expiresAt && card.expiresAt < today()" class="ml-1 text-xs text-danger">Expired</span></td><td v-if="canManage"><div class="flex flex-wrap gap-1"><button type="button" class="btn-secondary" :disabled="busy" @click="editMealCard(card)">Edit</button><button type="button" class="btn-secondary" :disabled="busy" @click="renewMealCard(card)">Renew 1 month</button><button type="button" class="btn-secondary" :disabled="busy" @click="deleteMealCard(card)">Delete</button></div></td></tr></tbody></table></div>
+        <div class="overflow-x-auto"><table class="data-table"><thead><tr><th>Customer</th><th>Phone</th><th>Prepaid balance</th><th>Valid through</th><th>Eating history</th><th v-if="canManage">Actions</th></tr></thead><tbody><tr v-for="card in (canManage ? managedMealCards : mealCards)" :key="card.id"><td>{{ card.customerName }}</td><td>{{ card.phone || '—' }}</td><td>{{ formatMWK(card.balance) }}</td><td><span :class="card.expiresAt && card.expiresAt < today() ? 'text-danger' : ''">{{ card.expiresAt ? formatDisplayDate(card.expiresAt.slice(0,10)) : 'No expiry' }}</span><span v-if="card.expiresAt && card.expiresAt < today()" class="ml-1 text-xs text-danger">Expired</span></td><td><button type="button" class="btn-secondary" :disabled="busy" @click="loadMealCardHistory(card)">View history</button></td><td v-if="canManage"><div class="flex flex-wrap gap-1"><button type="button" class="btn-secondary" :disabled="busy" @click="editMealCard(card)">Edit</button><button type="button" class="btn-secondary" :disabled="busy" @click="renewMealCard(card)">Renew 1 month</button><button type="button" class="btn-secondary" :disabled="busy" @click="deleteMealCard(card)">Delete</button></div></td></tr></tbody></table></div>
         <p v-if="!(canManage ? managedMealCards : mealCards).length" class="text-sm text-ink-muted">No meal card customers for this restaurant.</p>
       </section>
       <FormModal v-if="mealCardEdit" title="Edit meal card customer" :busy="busy" @close="mealCardEdit=null">
@@ -539,6 +603,24 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
           <div class="sm:col-span-2 flex justify-end gap-2"><button type="button" class="btn-secondary" :disabled="busy" @click="mealCardEdit=null">Cancel</button><button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Save changes' }}</button></div>
         </form>
       </FormModal>
+      <FormModal v-if="mealCardHistory" :title="`${mealCardHistory.customer} · Eating history`" :busy="busy" @close="mealCardHistory=null">
+        <div class="space-y-3"><p class="text-sm text-ink-muted">Recorded restaurant purchases charged to this meal card.</p><div v-for="sale in mealCardHistory.history" :key="sale.id" class="rounded-md border border-line p-3"><div class="flex flex-wrap justify-between gap-2"><strong>{{ formatDisplayDate(sale.date) }} · {{ sale.time }}</strong><strong>{{ formatMWK(sale.total) }}</strong></div><ul class="mt-2 text-sm"><li v-for="(item,index) in sale.items" :key="index">{{ item.quantity }} × {{ item.name }} · {{ formatMWK(item.unitPrice) }}</li></ul><p class="mt-1 text-xs text-ink-muted">Served by {{ sale.cashier }}</p></div><p v-if="!mealCardHistory.history.length" class="text-sm text-ink-muted">No meal card purchases recorded yet.</p></div>
+      </FormModal>
+    </template>
+    <template v-else-if="tab==='staff-meals' && section==='restaurant'">
+      <section class="panel space-y-4">
+        <div><h3 class="font-semibold">Restaurant working staff</h3><p class="text-sm text-ink-muted">Register staff here before recording meals against their account. Each staff meal is billed from the products and quantities selected at POS.</p></div>
+        <form v-if="canManage" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="saveStaff">
+          <label class="field">Staff name<input v-model="staffDraft.name" class="input" required maxlength="300"></label>
+          <label class="field">Staff / payroll number<input v-model="staffDraft.employeeCode" class="input" maxlength="80"></label>
+          <label class="field">Position<input v-model="staffDraft.position" class="input" maxlength="120"></label>
+          <label class="field">Phone<input v-model="staffDraft.phone" class="input" maxlength="100"></label>
+          <div class="flex gap-2 sm:col-span-2 lg:col-span-4"><button class="btn" :disabled="busy">{{ staffEditId ? 'Save staff details' : 'Add staff member' }}</button><button v-if="staffEditId" type="button" class="btn-secondary" :disabled="busy" @click="editStaff()">Cancel edit</button></div>
+        </form>
+        <p v-else class="text-sm text-ink-muted">Ask a restaurant manager to register staff members.</p>
+        <div class="overflow-x-auto"><table class="data-table"><thead><tr><th>Name</th><th>Staff number</th><th>Position</th><th>Phone</th><th v-if="canManage">Outstanding staff meals</th><th v-if="canManage">Status</th><th v-if="canManage">Actions</th></tr></thead><tbody><tr v-for="staff in (canManage ? managedRestaurantStaff : restaurantStaff)" :key="staff.id"><td>{{ staff.name }}</td><td>{{ staff.employeeCode || '—' }}</td><td>{{ staff.position || '—' }}</td><td>{{ staff.phone || '—' }}</td><td v-if="canManage" class="font-semibold">{{ formatMWK(staff.outstandingBalance || 0) }}</td><td v-if="canManage">{{ staff.active ? 'Active' : 'Inactive' }}</td><td v-if="canManage"><div class="flex gap-2"><button type="button" class="btn-secondary" :disabled="busy" @click="editStaff(staff)">Edit</button><button v-if="staff.active" type="button" class="btn-secondary" :disabled="busy" @click="removeStaff(staff)">Deactivate</button><button v-else type="button" class="btn-secondary" :disabled="busy" @click="activateStaff(staff)">Reactivate</button></div></td></tr></tbody></table></div>
+        <p v-if="!(canManage ? managedRestaurantStaff : restaurantStaff).length" class="text-sm text-ink-muted">No active staff registered for this restaurant branch.</p>
+      </section>
     </template>
     <template v-else-if="tab==='configuration' && canManage">
       <section class="panel space-y-4">

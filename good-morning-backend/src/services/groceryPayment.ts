@@ -31,8 +31,11 @@ export class GroceryPaymentService {
       for (const raw of input.items as Array<Record<string, unknown>>) {
         check(typeof raw.itemId === 'string' && Number.isFinite(Number(raw.quantity)) && Number(raw.quantity) > 0, 'Invalid sale item.');
         check(Number.isInteger(Number(raw.quantity)), 'Grocery quantities must be whole numbers.');
-        const product = await db.query(`SELECT p.id,p.name,p.selling_price,COALESCE(SUM(e.quantity),0)-COALESCE((SELECT SUM(si.quantity) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.item_id=p.id::text AND s.inventory_tracked=true AND s.status='COMPLETED'),0) AS available
-          FROM business_products p LEFT JOIN stock_entries e ON e.product_id=p.id WHERE p.id=$1 AND p.business='GROCERY' AND p.archived_at IS NULL GROUP BY p.id`, [raw.itemId]);
+        const product = await db.query(`SELECT p.id,p.name,p.selling_price,
+          COALESCE((SELECT SUM(e.quantity) FROM stock_entries e WHERE e.product_id=p.id AND e.date<=$2::date AND e.reversed_at IS NULL),0)
+          +COALESCE((SELECT SUM(a.quantity_delta) FROM stock_adjustments a WHERE a.product_id=p.id AND a.date<=$2::date),0)
+          -COALESCE((SELECT SUM(si.quantity) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.item_id=p.id::text AND s.inventory_tracked=true AND s.status='COMPLETED' AND s.date<=$2::date),0) AS available
+          FROM business_products p WHERE p.id=$1 AND p.business='GROCERY' AND p.archived_at IS NULL`, [raw.itemId,today()]);
         check(product.rowCount, 'Product not found.', 404);
         const quantity = Number(raw.quantity), unitPrice = Number(product.rows[0].selling_price);
         const requestedQuantity = (requested.get(product.rows[0].id) || 0) + quantity;
@@ -120,7 +123,10 @@ export class GroceryPaymentService {
         requested.set(line.itemId, (requested.get(line.itemId) || 0) + line.quantity);
       }
       for (const [itemId, quantity] of requested) {
-        const available = await db.query(`SELECT COALESCE(SUM(e.quantity),0)-COALESCE((SELECT SUM(si.quantity) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.item_id=$1::text AND s.inventory_tracked=true AND s.status='COMPLETED'),0) AS available FROM stock_entries e WHERE e.product_id=$2::uuid`, [itemId, itemId]);
+        const available = await db.query(`SELECT
+          COALESCE((SELECT SUM(e.quantity) FROM stock_entries e WHERE e.product_id=$1::uuid AND e.date<=$2::date AND e.reversed_at IS NULL),0)
+          +COALESCE((SELECT SUM(a.quantity_delta) FROM stock_adjustments a WHERE a.product_id=$1::uuid AND a.date<=$2::date),0)
+          -COALESCE((SELECT SUM(si.quantity) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.item_id=$1::text AND s.inventory_tracked=true AND s.status='COMPLETED' AND s.date<=$2::date),0) AS available`, [itemId,today()]);
         check(Number(available.rows[0].available) >= quantity, 'Stock changed while payment was pending.');
       }
       const sale = await db.query(`INSERT INTO sales(business,date,time,total,payment_method,cashier,inventory_tracked) VALUES('GROCERY',$1,to_char(now() AT TIME ZONE 'Africa/Blantyre','HH24:MI'),$2,'PAYCHANGU',$3,true) RETURNING id`, [today(), row.amount, row.cashier]);
