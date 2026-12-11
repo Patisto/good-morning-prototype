@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { ensureRentCharges, rentAccount, syncRoomRateToCharges } from '../services/rent';
 import { notifyOwnerOfPayment } from '../services/paymentNotifications';
 import { normalizeMalawiPhone } from '../services/phone';
+import { parsePaymentHistoryMethod } from '../services/paymentHistory';
 import { pool } from '../db/pool';
 import { requireAuth, requireSection, requireManager } from '../middleware/auth';
 import { claimRequest, check, date, method, month, number, route, text, today, transaction } from '../utils/http';
@@ -244,11 +245,14 @@ router.get('/charges/:id/receipts', route(async (req, res) => {
 }));
 router.get('/payment-history', route(async (req,res)=>{
     const period=req.query.month ? month(req.query.month) : null;
+    const paymentMethod=parsePaymentHistoryMethod('hostel',req.query.paymentMethod);
+    check(paymentMethod!==undefined,'Choose a supported payment method.');
     const result=await pool.query(`SELECT r.id,r.payment_date,r.payment_method,r.amount,r.reversed_at,r.reversal_reason,
       c.id AS charge_id,c.month,t.id AS tenant_id,t.first_name,t.last_name,t.phone,u.name AS recorded_by_name
       FROM rent_receipts r JOIN rent_charges c ON c.id=r.charge_id JOIN tenants t ON t.id=c.tenant_id
       LEFT JOIN users u ON u.id=r.recorded_by WHERE ($1::text IS NULL OR c.month=$1)
-      ORDER BY r.payment_date DESC,r.created_at DESC`,[period]);
+        AND ($2::text IS NULL OR r.payment_method=$2)
+      ORDER BY r.payment_date DESC,r.created_at DESC`,[period,paymentMethod]);
     res.json(result.rows);
 }));
 router.post('/charges/:id/receipts/:receiptId/reverse', manage, route(async (req, res) => {

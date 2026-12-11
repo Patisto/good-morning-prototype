@@ -156,6 +156,8 @@ export const paymentMethods: PaymentMethod[] = ['CASH', 'AIRTEL_MONEY', 'TNM_MPA
 export const salePaymentMethods = (section: 'restaurant' | 'grocery'): PaymentMethod[] => section === 'restaurant'
     ? ['CASH', 'AIRTEL_MONEY', 'TNM_MPAMBA', 'BANK', 'CREDIT', 'MEAL_CARD', 'STAFF_MEAL', 'PAYCHANGU']
     : ['CASH', 'AIRTEL_MONEY', 'TNM_MPAMBA', 'BANK', 'CREDIT', 'PAYCHANGU'];
+/** Rent receipt methods (rent_receipts_payment_method_check); the hostel payment-history filter options. */
+export const hostelPaymentMethods: PaymentMethod[] = ['CASH', 'AIRTEL_MONEY', 'TNM_MPAMBA', 'BANK', 'OTHER', 'PAYCHANGU'];
 const paymentMethodLabels: Record<PaymentMethod, string> = { CASH: 'Cash', AIRTEL_MONEY: 'Airtel Money', TNM_MPAMBA: 'TNM Mpamba', BANK: 'Bank', OTHER: 'Other', CREDIT: 'Credit', MEAL_CARD: 'Meal card', PAYCHANGU: 'PayChangu', STAFF_MEAL: 'Staff meal' };
 export const paymentMethodLabel = (method: string) => paymentMethodLabels[method as PaymentMethod] ?? method.replaceAll('_', ' ');
 export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Blantyre', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());

@@ -1,7 +1,9 @@
-/** Payment methods a cashier can choose at the till, per trading section. */
+/** Payment methods shown in each payment-history filter: till methods for trading, rent receipt methods for hostel. */
 export const paymentHistoryMethods = {
     restaurant: ['CASH', 'AIRTEL_MONEY', 'TNM_MPAMBA', 'BANK', 'CREDIT', 'MEAL_CARD', 'STAFF_MEAL', 'PAYCHANGU'],
     grocery: ['CASH', 'AIRTEL_MONEY', 'TNM_MPAMBA', 'BANK', 'CREDIT', 'PAYCHANGU'],
+    /** Matches rent_receipts_payment_method_check. */
+    hostel: ['CASH', 'AIRTEL_MONEY', 'TNM_MPAMBA', 'BANK', 'OTHER', 'PAYCHANGU'],
 } as const;
 
 /**
