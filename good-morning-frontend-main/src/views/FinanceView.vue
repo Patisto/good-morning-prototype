@@ -36,6 +36,35 @@ const filterValidation = ref('');
 const totals = computed(() => summary.value.reduce((total, row) => ({ income: total.income + row.income, expenses: total.expenses + row.expenses, credit: total.credit + row.credit, count: total.count + row.count }), { income: 0, expenses: 0, credit: 0, count: 0 }));
 const canEraseTransactions = computed(() => auth.canManage('hostel') || auth.canManage('restaurant') || auth.canManage('grocery'));
 function printReport() { window.print(); }
+function downloadReport() {
+    const cell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+    const rows: unknown[][] = [
+        ['Good Morning Management System', 'Finance report'],
+        ['Period', `${from.value} to ${to.value}`],
+        ['Business filter', business.value ? businessName(business.value) : 'All permitted businesses'],
+        ['Transaction type filter', kind.value],
+        ['Search filter', transactionSearch.value || 'None'],
+        ['Generated', new Date().toLocaleString()],
+        [],
+        ['Financial summary · full selected date range'],
+        ['Business', 'Income (MWK)', 'Expenses (MWK)', 'Credit sales (MWK)', 'Net cash (MWK)'],
+        ...summary.value.map(row => [businessName(row.business), row.income.toFixed(2), row.expenses.toFixed(2), row.credit.toFixed(2), (row.income - row.expenses).toFixed(2)]),
+        ['All businesses', totals.value.income.toFixed(2), totals.value.expenses.toFixed(2), totals.value.credit.toFixed(2), (totals.value.income - totals.value.expenses).toFixed(2)],
+        [],
+        [`Transactions shown (${visible.value.length})${visible.value.length < totals.value.count ? ` · latest ${visible.value.length} of ${totals.value.count} in range` : ''}`],
+        ['Date', 'Business', 'Type', 'Description', 'Amount (MWK)', 'Payment method', 'Notes'],
+        ...visible.value.map(entry => [formatDisplayDate(entry.date), businessName(entry.business), entry.kind, entry.description, entry.amount.toFixed(2), entry.paymentMethod.replaceAll('_', ' '), entry.notes || '']),
+    ];
+    const csv = '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n');
+    const blobUrl = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = blobUrl;
+    anchor.download = `good-morning-finance-${from.value}-to-${to.value}${business.value ? `-${business.value.toLowerCase()}` : ''}.csv`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(blobUrl);
+}
 const visible = computed(() => entries.value
     .filter(entry => (kind.value === 'ALL' || entry.kind === kind.value)
         && `${entry.date} ${businessName(entry.business)} ${entry.kind} ${entry.description} ${entry.paymentMethod} ${entry.notes}`.toLowerCase().includes(transactionSearch.value.trim().toLowerCase()))
@@ -139,6 +168,7 @@ onMounted(() => run(load));
       </button>
       <div class="flex gap-2" role="group" aria-label="Date presets"><button type="button" class="btn-secondary" :disabled="busy" @click="setPeriod('today')">Today</button><button type="button" class="btn-secondary" :disabled="busy" @click="setPeriod('7days')">Last 7 days</button><button type="button" class="btn-secondary" :disabled="busy" @click="setPeriod('month')">This month</button></div>
       <button type="button" class="btn-secondary" @click="printReport">Print filtered report</button>
+      <button type="button" class="btn-secondary" :disabled="busy" @click="downloadReport">Download data report (CSV)</button>
       <p v-if="filterValidation" class="w-full text-sm text-danger" role="alert">{{ filterValidation }}</p>
     </form>
     <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

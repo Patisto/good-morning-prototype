@@ -163,17 +163,58 @@ CREATE TABLE IF NOT EXISTS restaurant_meal_cards (
   default_charge numeric(12,2) NOT NULL DEFAULT 0,
   business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B')),
   active boolean NOT NULL DEFAULT true,
+  expires_at date,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE restaurant_meal_cards ADD COLUMN IF NOT EXISTS expires_at date;
+UPDATE restaurant_meal_cards SET expires_at=(CURRENT_DATE + INTERVAL '1 month')::date WHERE expires_at IS NULL;
+CREATE TABLE IF NOT EXISTS restaurant_staff (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B')),
+  name text NOT NULL,
+  employee_code text,
+  position text NOT NULL DEFAULT '',
+  phone text NOT NULL DEFAULT '',
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE(business, employee_code)
+);
+CREATE INDEX IF NOT EXISTS idx_restaurant_staff_active ON restaurant_staff(business,name) WHERE active=true;
 ALTER TABLE sales DROP CONSTRAINT IF EXISTS sales_payment_method_check;
-ALTER TABLE sales ADD CONSTRAINT sales_payment_method_check CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER','CREDIT','MEAL_CARD','PAYCHANGU'));
+ALTER TABLE sales ADD CONSTRAINT sales_payment_method_check CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER','CREDIT','MEAL_CARD','PAYCHANGU','STAFF_MEAL'));
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS meal_card_id uuid REFERENCES restaurant_meal_cards(id);
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS credit_customer text;
+ALTER TABLE sales ADD COLUMN IF NOT EXISTS restaurant_staff_id uuid REFERENCES restaurant_staff(id);
+CREATE INDEX IF NOT EXISTS idx_sales_meal_card_date ON sales(meal_card_id,date) WHERE meal_card_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_sales_restaurant_staff ON sales(restaurant_staff_id) WHERE restaurant_staff_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS trading_credit_receipts (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  sale_id uuid NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+  business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B','GROCERY')),
+  amount numeric(12,2) NOT NULL CHECK (amount > 0),
+  payment_method text NOT NULL CHECK (payment_method IN ('CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','OTHER')),
+  payment_date date NOT NULL,
+  recorded_by uuid REFERENCES users(id),
+  recorded_by_name text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_trading_credit_receipts_sale ON trading_credit_receipts(sale_id);
 CREATE TABLE IF NOT EXISTS restaurant_meal_card_funding (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   meal_card_id uuid NOT NULL REFERENCES restaurant_meal_cards(id),
   business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B')),
   amount numeric(12,2) NOT NULL,
+  date date NOT NULL,
+  recorded_by text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS restaurant_meal_card_adjustments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  meal_card_id uuid NOT NULL REFERENCES restaurant_meal_cards(id),
+  business text NOT NULL CHECK (business IN ('RESTAURANT_A','RESTAURANT_B')),
+  amount numeric(12,2) NOT NULL CHECK (amount <> 0),
+  reason text NOT NULL,
   date date NOT NULL,
   recorded_by text,
   created_at timestamptz NOT NULL DEFAULT now()
@@ -295,6 +336,16 @@ CREATE TABLE IF NOT EXISTS stock_entries (
   legacy_id uuid UNIQUE,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS stock_adjustments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  product_id uuid NOT NULL REFERENCES business_products(id),
+  date date NOT NULL,
+  quantity_delta numeric(12,2) NOT NULL CHECK (quantity_delta <> 0),
+  reason text NOT NULL,
+  recorded_by uuid REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_stock_adjustments_product_date ON stock_adjustments(product_id,date);
 ALTER TABLE stock_entries ADD COLUMN IF NOT EXISTS reversed_at timestamptz;
 ALTER TABLE stock_entries ADD COLUMN IF NOT EXISTS reversed_by uuid REFERENCES users(id);
 ALTER TABLE stock_entries ADD COLUMN IF NOT EXISTS reversal_reason text NOT NULL DEFAULT '';
@@ -308,6 +359,9 @@ ALTER TABLE sales ADD CONSTRAINT sales_business_check CHECK (business IN ('RESTA
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS inventory_tracked boolean NOT NULL DEFAULT false;
 ALTER TABLE expenses DROP CONSTRAINT IF EXISTS expenses_business_check;
 ALTER TABLE expenses ADD CONSTRAINT expenses_business_check CHECK (business IN ('HOSTEL','RESTAURANT','RESTAURANT_A','RESTAURANT_B','GROCERY','GENERAL'));
+-- Rows created together from one "All businesses" expense share a group id; ALL itself is never stored as a business.
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS expense_group_id uuid;
+CREATE INDEX IF NOT EXISTS idx_expenses_group ON expenses(expense_group_id) WHERE expense_group_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_stock_product_date ON stock_entries(product_id,date);
 CREATE INDEX IF NOT EXISTS idx_product_business ON business_products(business) WHERE archived_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_sale_items_item ON sale_items(item_id);
@@ -480,3 +534,30 @@ CREATE TABLE IF NOT EXISTS restaurant_payment_events (
   received_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_restaurant_payment_provider_event ON restaurant_payment_events(provider_event_id) WHERE provider_event_id IS NOT NULL;
+
+-- Durable manager payment notifications. Failed sends remain queued and are retried.
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  dedupe_key text NOT NULL,
+  recipient text NOT NULL,
+  subject text NOT NULL,
+  text_body text NOT NULL,
+  html_body text,
+  status text NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING','SENDING','SENT')),
+  attempt_count int NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+  next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  locked_until timestamptz,
+  last_error text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  sent_at timestamptz,
+  UNIQUE(dedupe_key, recipient)
+);
+CREATE INDEX IF NOT EXISTS idx_email_outbox_due ON email_outbox(status, next_attempt_at);
+
+-- Saved payment notification recipients configured by authorised administrators.
+-- No row means legacy environment/user fallback is still in effect.
+CREATE TABLE IF NOT EXISTS payment_notification_settings (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  recipients text[] NOT NULL DEFAULT '{}',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

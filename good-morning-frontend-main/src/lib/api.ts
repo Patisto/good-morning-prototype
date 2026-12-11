@@ -30,7 +30,7 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
 // Keep the same request ID when a network failure leaves the outcome unknown.
 const pendingRequests = new Map<string, string>();
 async function post<T>(path: string, body: unknown = {}, token?: string | null): Promise<T> {
-    if (!/\/(sales|stock|payments|meal-cards)(\?|$)|^\/expenses(?:\?|$)/.test(path))
+    if (!/\/(sales|stock|payments|repayments|meal-cards)(?:\/|\?|$)|^\/expenses(?:\?|$)/.test(path))
         return request<T>(path, { method: 'POST', body: JSON.stringify(body) }, token);
     const key = JSON.stringify([token, path, body]);
     const requestId = pendingRequests.get(key) ?? crypto.randomUUID();
@@ -48,11 +48,12 @@ async function post<T>(path: string, body: unknown = {}, token?: string | null):
 }
 export const api = {
     get: <T>(path: string, token?: string | null) => request<T>(path, { method: 'GET' }, token),
+    put: <T>(path: string, body: unknown = {}, token?: string | null) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) }, token),
     delete: <T>(path: string, token?: string | null) => request<T>(path, { method: 'DELETE' }, token),
     post,
 };
 /** Normalize PostgreSQL numeric values and snake_case keys at the API boundary. */
-const numericKeys = new Set(['capacity', 'occupants', 'monthlyPrice', 'monthlyAmount', 'deposit', 'yearOfStudy', 'expectedAmount', 'amountPaid', 'openingBalance', 'sellingPrice', 'buyingPrice', 'currentStock', 'lowStockLevel', 'received', 'sold', 'quantity', 'unitPrice', 'total', 'amount', 'income', 'expenses', 'credit', 'balance', 'defaultCharge', 'count', 'lowStockCount', 'owingCount', 'outstanding', 'missingChargeCount']);
+const numericKeys = new Set(['capacity', 'occupants', 'monthlyPrice', 'monthlyAmount', 'deposit', 'yearOfStudy', 'expectedAmount', 'amountPaid', 'openingBalance', 'sellingPrice', 'buyingPrice', 'currentStock', 'lowStockLevel', 'received', 'sold', 'quantity', 'quantityDelta', 'unitPrice', 'total', 'amount', 'income', 'expenses', 'credit', 'creditBalance', 'creditPaid', 'balance', 'defaultCharge', 'count', 'lowStockCount', 'owingCount', 'outstanding', 'outstandingBalance', 'missingChargeCount']);
 export function fromApi<T>(input: unknown): T {
     if (Array.isArray(input))
         return input.map(value => fromApi(value)) as T;
@@ -66,6 +67,8 @@ export function fromApi<T>(input: unknown): T {
 /** Success is announced only after the server accepts a write, before any refresh. */
 function mutationMessage(path: string, options: RequestInit): string | null {
     if (path.startsWith('/auth/'))
+        return null;
+    if (path === '/users/notification-emails/test')
         return null;
     const body = typeof options.body === 'string' ? JSON.parse(options.body) : {};
     const resource = path.split('?')[0];
@@ -86,6 +89,8 @@ function mutationMessage(path: string, options: RequestInit): string | null {
         return 'Tenant checked out.';
     if (resource.endsWith('/payments'))
         return 'Payment received and recorded.';
+    if (resource.endsWith('/repayments'))
+        return 'Credit repayment recorded and added to income.';
     if (resource.includes('/charges/') && resource.endsWith('/reverse'))
         return 'Rent payment reversed; balance and finance totals updated.';
     if (resource.endsWith('/notes'))

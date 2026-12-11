@@ -25,7 +25,7 @@ const currentSubsections = computed(() => {
     if (route.path === '/hostel') return [{ label: 'Rooms', tab: 'rooms' }, { label: 'Tenants', tab: 'tenants' }, ...(auth.canManage('hostel') ? [{ label: 'Applications', tab: 'applications' }] : []), { label: 'Monthly rent', tab: 'payments' }, { label: 'Payment history', tab: 'payment-history' }, { label: 'Links', tab: 'links' }, ...(auth.canManage('hostel') ? [{ label: 'Room setup', tab: 'configuration' }] : [])];
     if (route.path === '/restaurant' || route.path === '/grocery') {
         const section = route.path.slice(1);
-        return [{ label: 'Sales', tab: 'sales' }, { label: 'Payment history', tab: 'payment-history' }, { label: 'Stock', tab: 'stock' }, ...(section === 'restaurant' ? [{ label: 'Meal cards', tab: 'meal-cards' }] : []), ...(auth.canManage(section) ? [{ label: 'Configuration', tab: 'configuration' }] : [])];
+        return [{ label: 'Sales', tab: 'sales' }, { label: 'Payment history', tab: 'payment-history' }, { label: 'Credits', tab: 'credits' }, { label: 'Stock', tab: 'stock' }, ...(section === 'restaurant' ? [{ label: 'Meal cards', tab: 'meal-cards' }, ...(auth.canManage(section) ? [{ label: 'Staff meals', tab: 'staff-meals' }] : [])] : []), ...(auth.canManage(section) ? [{ label: 'Configuration', tab: 'configuration' }] : [])];
     }
     return [];
 });

@@ -68,32 +68,110 @@ function paymentEmail(payment: PaymentNotification) {
     return { text, html };
 }
 
+const retryIntervalMs = 10 * 60 * 1000;
+const claimLeaseMs = 5 * 60 * 1000;
+const maxBatchSize = 20;
+
+/** Deliver due notifications with a lease so concurrent API instances don't send the same row. */
+export async function processPaymentNotificationOutbox(): Promise<void> {
+    const claim = await pool.query(`WITH due AS (
+        SELECT id FROM email_outbox
+        WHERE (status='PENDING' AND next_attempt_at <= now())
+           OR (status='SENDING' AND locked_until <= now())
+        ORDER BY next_attempt_at, created_at
+        FOR UPDATE SKIP LOCKED
+        LIMIT $1
+    )
+    UPDATE email_outbox AS outbox
+       SET status='SENDING', attempt_count=attempt_count+1,
+           locked_until=now()+($2::text || ' milliseconds')::interval
+      FROM due
+     WHERE outbox.id=due.id
+    RETURNING outbox.id,outbox.recipient,outbox.subject,outbox.text_body,outbox.html_body`, [maxBatchSize, claimLeaseMs]);
+
+    for (const item of claim.rows) {
+        try {
+            await sendEmail({ to: item.recipient, subject: item.subject, text: item.text_body, html: item.html_body ?? undefined });
+            await pool.query(`UPDATE email_outbox SET status='SENT',sent_at=now(),locked_until=NULL,last_error=NULL WHERE id=$1`, [item.id]);
+        }
+        catch (error) {
+            const message = error instanceof Error ? error.message.slice(0, 1000) : 'Unknown SMTP error';
+            await pool.query(`UPDATE email_outbox
+                SET status='PENDING',next_attempt_at=now()+($2::text || ' milliseconds')::interval,
+                    locked_until=NULL,last_error=$3
+                WHERE id=$1`, [item.id, retryIntervalMs, message]);
+            console.error(`Payment notification ${item.id} failed; retry scheduled in 10 minutes: ${message}`);
+        }
+    }
+}
+
 /** Notify active Good Morning super managers after a payment has committed. */
 export async function notifyOwnerOfPayment(payment: PaymentNotification): Promise<void> {
     try {
-        const managers = await pool.query<{ email: string }>(
-            "SELECT email FROM users WHERE active=true AND role='SUPER_MANAGER' ORDER BY created_at, id"
-        );
-        if (!managers.rowCount) {
-            console.warn('Payment notification was not sent: no active SUPER_MANAGER account is configured.');
+        const recipients = await getPaymentNotificationRecipients();
+        if (!recipients.length) {
+            console.warn('Payment notification was not queued: configure recipients in Team & roles.');
             return;
         }
 
         const message = paymentEmail(payment);
-
-        const results = await Promise.allSettled(managers.rows.map(manager => sendEmail({
-            to: manager.email,
-            subject: `Payment received · ${payment.business} · MWK ${formatAmount(payment.amount)}`,
-            ...message,
-        })));
-        results.forEach((result, index) => {
-            if (result.status === 'rejected') {
-                console.error(`Could not send payment notification to SUPER_MANAGER account ${index + 1}:`, result.reason);
-            }
-        });
+        const dedupeKey = `${payment.business}:${payment.reference}`;
+        const subject = `Payment received · ${payment.business} · MWK ${formatAmount(payment.amount)}`;
+        for (const recipient of recipients) {
+            await pool.query(`INSERT INTO email_outbox(dedupe_key,recipient,subject,text_body,html_body)
+                VALUES($1,$2,$3,$4,$5) ON CONFLICT(dedupe_key,recipient) DO NOTHING`,
+            [dedupeKey, recipient, subject, message.text, message.html]);
+        }
+        await processPaymentNotificationOutbox();
     }
     catch (error) {
-        // A notification failure must not undo or misreport a payment already committed.
-        console.error('Could not prepare payment notification:', error);
+        // Email delivery must not undo a payment already committed.
+        console.error('Could not queue payment notification:', error);
     }
+}
+
+/** Saved recipients are authoritative. Until saved settings exist, retain the legacy fallbacks. */
+export async function getPaymentNotificationRecipients(): Promise<string[]> {
+    const saved = await pool.query<{ recipients: string[] }>(
+        'SELECT recipients FROM payment_notification_settings WHERE id=true'
+    );
+    if (saved.rowCount) return saved.rows[0].recipients;
+
+    const configuredRecipients = (process.env.PAYMENT_NOTIFICATION_EMAILS || '')
+        .split(',').map(email => email.trim().toLowerCase()).filter(Boolean);
+    const envRecipients = [...new Set(configuredRecipients)];
+    const valid = envRecipients.filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
+    if (valid.length) return valid;
+
+    const managers = await pool.query<{ email: string }>(
+        "SELECT email FROM users WHERE active=true AND role='SUPER_MANAGER' ORDER BY created_at, id"
+    );
+    return [...new Set(managers.rows.map(manager => manager.email.trim().toLowerCase()).filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))];
+}
+
+export async function sendPaymentNotificationTest(): Promise<{ email: string; sent: boolean; error?: string }[]> {
+    const recipients = await getPaymentNotificationRecipients();
+    const results: { email: string; sent: boolean; error?: string }[] = [];
+    for (const email of recipients) {
+        try {
+            await sendEmail({
+                to: email,
+                subject: 'Good Morning · Test notification',
+                text: 'This is a test email from Good Morning. If you received it, this address is configured to receive system notifications.',
+            });
+            results.push({ email, sent: true });
+        }
+        catch (error) {
+            results.push({ email, sent: false, error: error instanceof Error ? error.message : 'Email could not be sent.' });
+        }
+    }
+    return results;
+}
+
+/** Retry failed payment notification emails on startup and every ten minutes. */
+export function startPaymentNotificationScheduler(): void {
+    void processPaymentNotificationOutbox().catch(error => console.error('Payment notification retry failed:', error));
+    setInterval(() => {
+        void processPaymentNotificationOutbox().catch(error => console.error('Payment notification retry failed:', error));
+    }, retryIntervalMs).unref();
 }

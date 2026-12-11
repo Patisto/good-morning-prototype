@@ -26,9 +26,16 @@ const due = (charge: Charge) => Math.max(0, -netBalance(charge));
 const total = computed(() => hostel.charges.reduce((sum, charge) => sum + due(charge), 0));
 const paidTotal = computed(() => hostel.charges.reduce((sum, charge) => sum + charge.amountPaid, 0));
 const dueCount = computed(() => hostel.charges.filter(charge => netBalance(charge) < 0).length);
-const paidCount = computed(() => hostel.charges.filter(charge => netBalance(charge) === 0).length);
+// Fully paid includes accounts with a surplus; credit is also shown in its own filter.
+const paidCount = computed(() => hostel.charges.filter(charge => netBalance(charge) >= 0).length);
 const creditTotal = computed(() => hostel.charges.reduce((sum, charge) => sum + Math.max(0, netBalance(charge)), 0));
-const visibleCharges = computed(() => hostel.charges.filter(charge => statusFilter.value === 'ALL' || (statusFilter.value === 'DUE' && netBalance(charge) < 0) || (statusFilter.value === 'PAID' && netBalance(charge) === 0) || (statusFilter.value === 'CREDIT' && netBalance(charge) > 0)));
+const visibleCharges = computed(() => hostel.charges.filter(charge => statusFilter.value === 'ALL' || (statusFilter.value === 'DUE' && netBalance(charge) < 0) || (statusFilter.value === 'PAID' && netBalance(charge) >= 0) || (statusFilter.value === 'CREDIT' && netBalance(charge) > 0)));
+function loadSelectedMonth() {
+    // Some browsers briefly emit an empty/partial value while their month control is being edited.
+    // Do not send that transient value to the API's YYYY-MM validator.
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(hostel.month)) return;
+    void run(() => hostel.hydrate());
+}
 const tenantName = (id: string) => { const tenant = hostel.tenants.find(t => t.id === id); return tenant ? `${tenant.firstName} ${tenant.lastName}` : id; };
 async function openHistory(charge: Charge) {
     history.value = charge;
@@ -72,7 +79,7 @@ async function removePersonalData(charge:Charge){
     <div class="panel flex flex-wrap items-end justify-between gap-3">
       <label class="field">
         Rent month
-        <input v-model="hostel.month" class="input" type="month" :disabled="busy" @change="run(()=>hostel.hydrate())" />
+        <input v-model="hostel.month" class="input" type="month" :disabled="busy" @change="loadSelectedMonth" />
       </label>
       <p>
       Rent still owing:

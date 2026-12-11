@@ -66,7 +66,10 @@ export class RestaurantPaymentService {
     if (['SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED'].includes(row.status)) return row.status.toLowerCase();
     let verified: ProviderPayment;
     try { verified = await payChangu.verify(row.reference); }
-    catch { return 'verification_deferred'; }
+    catch (error) {
+      console.warn('Restaurant PayChangu verification deferred', { reference: row.reference, reason: error instanceof Error ? error.message : String(error) });
+      return 'verification_deferred';
+    }
     const matches = verified.txRef === row.reference
       && cents(verified.amount) === cents(row.amount)
       && canonicalCurrency(verified.currency) === canonicalCurrency(row.currency);
@@ -83,6 +86,7 @@ export class RestaurantPaymentService {
         return verified.status;
       }
       if (!['success', 'succeeded'].includes(verified.status)) {
+        console.info('Restaurant PayChangu payment is not final yet', { reference: row.reference, providerStatus: verified.status });
         await db.query("UPDATE restaurant_payment_attempts SET status='PROCESSING',updated_at=now() WHERE id=$1", [row.id]);
         return 'processing';
       }

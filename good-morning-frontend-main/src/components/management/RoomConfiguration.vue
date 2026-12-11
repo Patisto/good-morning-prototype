@@ -228,7 +228,7 @@ function toggleVisible() {
           </label>
         </fieldset>
         <p class="text-sm text-ink-muted">
-          Existing monthly charges retain their original rent amount.
+          A rate effective this month updates the rent for current tenants immediately. Recorded payments stay in history and balances recalculate against the new rent.
         </p>
         <div class="flex justify-end gap-2">
           <button type="button" class="btn-secondary" :disabled="busy" @click="roomForm=null">
@@ -246,7 +246,7 @@ function toggleVisible() {
           {{ error }}
         </p>
         <p class="text-sm text-ink-muted">
-          {{ priceDialog==='default' ? 'The default is used when adding a new room.' : `This applies to ${selected.length} selected rooms. Existing charges will not change.` }}
+          {{ priceDialog==='default' ? 'The default is used when adding a new room.' : `This applies to ${selected.length} selected rooms. A rate effective this month updates current tenants’ rent and balances immediately; recorded payments remain in history.` }}
         </p>
         <label class="field">
           Monthly rent (MWK)

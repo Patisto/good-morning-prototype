@@ -17,8 +17,13 @@ router.get('/', route(async (req, res) => {
         SELECT p.id,'HOSTEL'::text AS business,p.payment_date AS date,'INCOME'::text AS kind,p.amount,
             t.first_name || ' ' || t.last_name || ' · Rent ' || c.month AS description,p.payment_method,''::text AS notes,p.created_at
         FROM rent_receipts p JOIN rent_charges c ON c.id=p.charge_id JOIN tenants t ON t.id=c.tenant_id WHERE p.reversed_at IS NULL
-        UNION ALL SELECT s.id,s.business,s.date,CASE WHEN s.payment_method='CREDIT' THEN 'CREDIT' ELSE 'INCOME' END,s.total,'Sale · ' || COALESCE(s.credit_customer || ' · ', '') || COALESCE(s.cashier,'Unknown cashier'),s.payment_method,'',s.created_at
-        FROM sales s WHERE s.status='COMPLETED' AND s.payment_method<>'MEAL_CARD'
+        UNION ALL SELECT s.id,s.business,s.date,CASE WHEN s.payment_method IN ('CREDIT','STAFF_MEAL') THEN 'CREDIT' ELSE 'INCOME' END,
+            CASE WHEN s.payment_method IN ('CREDIT','STAFF_MEAL') THEN GREATEST(s.total-COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0),0) ELSE s.total END,
+            'Sale · ' || COALESCE(s.credit_customer,st.name) || CASE WHEN s.credit_customer IS NOT NULL OR st.name IS NOT NULL THEN ' · ' ELSE '' END || COALESCE(s.cashier,'Unknown cashier'),s.payment_method,'',s.created_at
+        FROM sales s LEFT JOIN restaurant_staff st ON st.id=s.restaurant_staff_id WHERE s.status='COMPLETED' AND s.payment_method<>'MEAL_CARD'
+          AND (s.payment_method NOT IN ('CREDIT','STAFF_MEAL') OR s.total>COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0))
+        UNION ALL SELECT cr.id,cr.business,cr.payment_date,'INCOME',cr.amount,'Credit repayment · ' || COALESCE(s.credit_customer,st.name,'Customer'),cr.payment_method,'',cr.created_at
+        FROM trading_credit_receipts cr JOIN sales s ON s.id=cr.sale_id LEFT JOIN restaurant_staff st ON st.id=s.restaurant_staff_id
         UNION ALL SELECT f.id,f.business,f.date,'INCOME',f.amount,'Meal card prepaid · ' || c.customer_name,'MEAL_CARD','',f.created_at
         FROM restaurant_meal_card_funding f JOIN restaurant_meal_cards c ON c.id=f.meal_card_id
         UNION ALL SELECT e.id,e.business,e.date,'EXPENSE',e.amount,e.description,e.payment_method,COALESCE(e.notes,''),e.created_at FROM expenses e
@@ -56,6 +61,7 @@ router.post('/transactions/erase', route(async (req, res) => {
         await db.query(`UPDATE restaurant_meal_cards c SET balance=c.balance+sales.amount FROM (
             SELECT meal_card_id,SUM(total) AS amount FROM sales WHERE payment_method='MEAL_CARD' AND meal_card_id IS NOT NULL AND business=ANY($1::text[]) AND date BETWEEN $2 AND $3 GROUP BY meal_card_id
         ) sales WHERE c.id=sales.meal_card_id`, [scope, from, to]);
+        const creditReceipts = await db.query('DELETE FROM trading_credit_receipts WHERE business=ANY($1::text[]) AND payment_date BETWEEN $2 AND $3', [scope, from, to]);
         const sales = await db.query("DELETE FROM sales WHERE status='COMPLETED' AND business=ANY($1::text[]) AND date BETWEEN $2 AND $3", [scope, from, to]);
         const expenses = await db.query('DELETE FROM expenses WHERE business=ANY($1::text[]) AND date BETWEEN $2 AND $3', [scope, from, to]);
         let hostelReceiptCount = 0;
@@ -65,7 +71,7 @@ router.post('/transactions/erase', route(async (req, res) => {
             const legacyIds = receipts.rows.map(receipt => receipt.legacy_payment_id).filter((id): id is string => !!id);
             if (legacyIds.length) await db.query('DELETE FROM hostel_payments WHERE id=ANY($1::uuid[])', [legacyIds]);
         }
-        return { sales: sales.rowCount ?? 0, expenses: expenses.rowCount ?? 0, hostelReceipts: hostelReceiptCount };
+        return { sales: sales.rowCount ?? 0, creditReceipts: creditReceipts.rowCount ?? 0, expenses: expenses.rowCount ?? 0, hostelReceipts: hostelReceiptCount };
     });
     res.json({ ok: true, deleted });
 }));

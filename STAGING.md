@@ -23,7 +23,7 @@ Create a Render Blueprint using `render-staging.yaml` (keep the existing `render
 - `DATABASE_URL`: staging Neon connection string.
 - `FRONTEND_URL`: the staging Vercel origin, for example `https://good-morning-staging.vercel.app`.
 - `CORS_ALLOWED_ORIGINS`: the staging frontend and staging payment portal Vercel origins, comma-separated, without trailing slashes or paths.
-- `PAYCHANGU_SECRET_KEY`, `PAYCHANGU_WEBHOOK_SECRET`: PayChangu **test** credentials only.
+- `PAYCHANGU_SECRET_KE`, `PAYCHANGU_WEBHOOK_SECRET`: PayChangu **test** credentials only.
 - `PAYCHANGU_CALLBACK_URL`: `https://<render-service-host>/api/webhooks/paychangu`; configure this same endpoint in the PayChangu test dashboard.
 - `PAYCHANGU_RETURN_URL`: the staging payment portal's Vercel URL, ending in `/` (for example `https://good-morning-payment-staging.vercel.app/`).
 

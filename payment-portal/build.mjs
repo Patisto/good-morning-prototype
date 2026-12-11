@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const configuredApiUrl = process.env.PAYMENT_API_BASE_URL?.trim();
@@ -22,3 +22,4 @@ if (html.includes('__PAYMENT_API_BASE_URL__') || html.includes('http://localhost
 
 await mkdir(outputDirectory, { recursive: true });
 await writeFile(resolve(outputDirectory, 'index.html'), html);
+await copyFile(resolve('goodmorniglogo.png'), resolve(outputDirectory, 'goodmorniglogo.png'));

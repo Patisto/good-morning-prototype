@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
-import { ensureRentCharges, rentAccount } from '../services/rent';
+import { ensureRentCharges, rentAccount, syncRoomRateToCharges } from '../services/rent';
 import { notifyOwnerOfPayment } from '../services/paymentNotifications';
 import { normalizeMalawiPhone } from '../services/phone';
+import { parsePaymentHistoryMethod } from '../services/paymentHistory';
 import { pool } from '../db/pool';
 import { requireAuth, requireSection, requireManager } from '../middleware/auth';
 import { claimRequest, check, date, method, month, number, route, text, today, transaction } from '../utils/http';
@@ -47,6 +48,13 @@ async function approveApplication(db: import('pg').PoolClient, id: string, reque
     return idTenant;
 }
 router.post('/applications/:id/approve',manage,route(async(req,res)=>{const id=await transaction(db=>approveApplication(db,req.params.id,req.body.roomId));res.json({ok:true,id});}));
+router.post('/applications/approve-selected',manage,route(async(req,res)=>{
+    check(Array.isArray(req.body.applicationIds) && req.body.applicationIds.length > 0 && req.body.applicationIds.length <= 100, 'Select between 1 and 100 pending applications.');
+    const ids=[...new Set((req.body.applicationIds as unknown[]).map(id=>text(id,'Application ID')))];
+    const roomIds=req.body.roomIds && typeof req.body.roomIds==='object' && !Array.isArray(req.body.roomIds) ? req.body.roomIds as Record<string,unknown> : {};
+    await transaction(async db=>{for(const id of ids){const roomId=typeof roomIds[id]==='string'&&roomIds[id] ? text(roomIds[id],'Room ID') : undefined;await approveApplication(db,id,roomId);}});
+    res.json({approved:ids.length});
+}));
 router.post('/applications/:id/deny',manage,route(async(req,res)=>{const result=await pool.query("UPDATE tenant_applications SET status='DENIED',reviewed_at=now() WHERE id=$1 AND status='PENDING' RETURNING id",[req.params.id]);check(result.rowCount,'Pending application not found.',404);res.json({ok:true});}));
 router.delete('/applications/:id',manage,route(async(req,res)=>{const result=await pool.query('DELETE FROM tenant_applications WHERE id=$1 RETURNING id',[req.params.id]);check(result.rowCount,'Application not found.',404);res.json({ok:true});}));
 router.post('/applications/approve-all',manage,route(async(_req,res)=>{const ids=(await pool.query("SELECT id FROM tenant_applications WHERE status='PENDING' ORDER BY created_at,id")).rows.map(r=>r.id as string);const result=await transaction(async db=>{let approved=0;for(const id of ids){try{await approveApplication(db,id);approved++;}catch(e){if((e as {status?:number}).status===404)continue;throw e;}}return approved;});res.json({approved:result});}));
@@ -129,6 +137,7 @@ router.post('/rooms', manage, route(async (req, res) => {
             await db.query("INSERT INTO rooms(id,housing_unit,identifier,label,type,capacity,housing_unit_id) VALUES ($1,$2,$3,$3,'SINGLE',$4,$5)", [id, housingUnit, identifier, capacity, unitId]);
         }
         await db.query('INSERT INTO room_rates(room_id,effective_month,amount) VALUES ($1,$2,$3) ON CONFLICT(room_id,effective_month) DO UPDATE SET amount=EXCLUDED.amount', [id, effective, price]);
+        await syncRoomRateToCharges(db, id, effective, price);
     });
     res.json({ id });
 }));
@@ -142,6 +151,7 @@ router.post('/rooms/batch-price', manage, route(async (req, res) => {
         check(rooms.rowCount === new Set(ids).size, 'One or more rooms are unavailable.');
         await db.query(`INSERT INTO room_rates(room_id,effective_month,amount) SELECT unnest($1::text[]),$2,$3
       ON CONFLICT(room_id,effective_month) DO UPDATE SET amount=EXCLUDED.amount`, [Array.from(new Set(ids)), effective, price]);
+        for (const roomId of Array.from(new Set(ids))) await syncRoomRateToCharges(db, roomId, effective, price);
     });
     res.json({ ok: true });
 }));
@@ -235,11 +245,14 @@ router.get('/charges/:id/receipts', route(async (req, res) => {
 }));
 router.get('/payment-history', route(async (req,res)=>{
     const period=req.query.month ? month(req.query.month) : null;
+    const paymentMethod=parsePaymentHistoryMethod('hostel',req.query.paymentMethod);
+    check(paymentMethod!==undefined,'Choose a supported payment method.');
     const result=await pool.query(`SELECT r.id,r.payment_date,r.payment_method,r.amount,r.reversed_at,r.reversal_reason,
       c.id AS charge_id,c.month,t.id AS tenant_id,t.first_name,t.last_name,t.phone,u.name AS recorded_by_name
       FROM rent_receipts r JOIN rent_charges c ON c.id=r.charge_id JOIN tenants t ON t.id=c.tenant_id
       LEFT JOIN users u ON u.id=r.recorded_by WHERE ($1::text IS NULL OR c.month=$1)
-      ORDER BY r.payment_date DESC,r.created_at DESC`,[period]);
+        AND ($2::text IS NULL OR r.payment_method=$2)
+      ORDER BY r.payment_date DESC,r.created_at DESC`,[period,paymentMethod]);
     res.json(result.rows);
 }));
 router.post('/charges/:id/receipts/:receiptId/reverse', manage, route(async (req, res) => {
