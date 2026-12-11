@@ -120,12 +120,18 @@ watch(() => [props.creditsOnly, month.value, props.section, props.business, meth
       <p class="text-sm text-ink-muted">{{ creditsOnly ? 'Find outstanding customer credit and staff meal bills, then record repayments.' : 'Unpaid customer credit and staff meal bills stay pending and are not counted as income until repayment is recorded.' }}</p>
     </header>
 
-    <div class="panel flex flex-wrap items-end justify-between gap-3">
-      <label class="field">{{ creditsOnly ? 'Credit sale month · blank shows all dates' : 'Sales month' }}<input v-model="month" class="input" type="month"></label>
-      <label v-if="!creditsOnly" class="field">Payment method<select v-model="methodFilter" class="input"><option value="">All methods</option><option v-for="option in methodOptions" :key="option" :value="option">{{ paymentMethodLabel(option) }}</option></select></label>
-      <label v-if="!creditsOnly" class="field min-w-56 flex-1">Search customer, item, or cashier<input v-model="search" class="input" type="search" placeholder="Start typing to filter payments"></label>
-      <button v-if="creditsOnly && month" type="button" class="btn-secondary" :disabled="busy" @click="month=''">All dates</button>
-      <button class="btn-secondary" :disabled="busy" @click="run(load)">Refresh</button>
+    <div class="panel space-y-3">
+      <!-- Same grid as Hostel payment history. Credits mode puts "All dates" in the method column and keeps Refresh in the last column. -->
+      <div class="grid grid-cols-2 items-end gap-3 lg:grid-cols-[12rem_12rem_minmax(0,1fr)_auto]">
+        <label class="field min-w-0">{{ creditsOnly ? 'Credit sale month' : 'Sales month' }}<input v-model="month" class="input w-full" type="month"></label>
+        <template v-if="!creditsOnly">
+          <label class="field min-w-0">Payment method<select v-model="methodFilter" class="input w-full"><option value="">All methods</option><option v-for="option in methodOptions" :key="option" :value="option">{{ paymentMethodLabel(option) }}</option></select></label>
+          <label class="field col-span-2 min-w-0 lg:col-span-1">Search customer, item, or cashier<input v-model="search" class="input w-full" type="search" placeholder="Start typing to filter payments"></label>
+        </template>
+        <button v-else-if="month" type="button" class="btn-secondary" :disabled="busy" @click="month=''">All dates</button>
+        <button class="btn-secondary col-span-2 lg:col-span-1 lg:col-start-4" :disabled="busy" @click="run(load)">Refresh</button>
+      </div>
+      <p class="text-xs text-ink-muted">{{ creditsOnly ? 'Clear the month (or choose All dates) to show credit sales from every date.' : 'Shows sales and PayChangu payment attempts dated in this month.' }}</p>
     </div>
 
     <template v-if="creditsOnly">

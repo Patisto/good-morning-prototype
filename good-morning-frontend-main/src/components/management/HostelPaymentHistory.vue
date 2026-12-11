@@ -40,11 +40,15 @@ async function reverse(reason: string) {
 
 <template>
   <div class="space-y-4">
-    <div class="panel flex flex-wrap items-end justify-between gap-3">
-      <label class="field">Rent month<input v-model="month" class="input" type="month"><small>Shows receipts recorded against this rent month, regardless of payment date.</small></label>
-      <label class="field">Payment method<select v-model="methodFilter" class="input"><option value="">All methods</option><option v-for="option in hostelPaymentMethods" :key="option" :value="option">{{ paymentMethodLabel(option) }}</option></select></label>
-      <label class="field min-w-56 flex-1">Search tenant, phone, or recorded by<input v-model="search" class="input" type="search" placeholder="Start typing to filter payments"></label>
-      <button class="btn-secondary" :disabled="busy" @click="run(load)">Refresh</button>
+    <div class="panel space-y-3">
+      <!-- Two columns on phones (search and Refresh span both); fixed month/method widths on large screens. -->
+      <div class="grid grid-cols-2 items-end gap-3 lg:grid-cols-[12rem_12rem_minmax(0,1fr)_auto]">
+        <label class="field min-w-0">Rent month<input v-model="month" class="input w-full" type="month"></label>
+        <label class="field min-w-0">Payment method<select v-model="methodFilter" class="input w-full"><option value="">All methods</option><option v-for="option in hostelPaymentMethods" :key="option" :value="option">{{ paymentMethodLabel(option) }}</option></select></label>
+        <label class="field col-span-2 min-w-0 lg:col-span-1">Search tenant, phone, or recorded by<input v-model="search" class="input w-full" type="search" placeholder="Start typing to filter payments"></label>
+        <button class="btn-secondary col-span-2 lg:col-span-1" :disabled="busy" @click="run(load)">Refresh</button>
+      </div>
+      <p class="text-xs text-ink-muted">Shows receipts recorded against this rent month, regardless of payment date.</p>
     </div>
 
     <p v-if="error" class="error">{{ error }}</p>
