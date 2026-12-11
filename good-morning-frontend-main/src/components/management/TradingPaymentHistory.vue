@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { api, fromApi } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth';
 import { useTask } from '@/composables/useTask';
-import { businessName, formatDisplayDate, formatMWK, today } from '@/types';
+import { businessName, formatDisplayDate, formatMWK, paymentMethodLabel, salePaymentMethods, today } from '@/types';
 import FormModal from '@/components/ui/FormModal.vue';
 import { paymentMethods, type PaymentMethod } from '@/types';
 
@@ -34,6 +34,8 @@ const { busy, error, run } = useTask();
 const month = ref(props.creditsOnly ? '' : today().slice(0, 7));
 const receipts = ref<Receipt[]>([]);
 const search = ref('');
+const methodFilter = ref<PaymentMethod | ''>('');
+const methodOptions = computed(() => salePaymentMethods(props.section));
 const includeSettled = ref(false);
 const repaymentFor = ref<Receipt | null>(null);
 const repaymentAmount = ref<number | null>(null);
@@ -46,6 +48,20 @@ const filteredCreditRows = computed(() => {
     return creditRows.value.filter(receipt => (includeSettled.value || Number(receipt.creditBalance) > 0)
         && (!term || `${receipt.creditCustomer ?? ''} ${receipt.cashier} ${receipt.items.map(item => item.name).join(' ')}`.toLowerCase().includes(term)));
 });
+/** Failed, cancelled or expired PayChangu attempts are listed but no money was received. */
+const unpaidStatuses = ['FAILED', 'CANCELLED', 'EXPIRED'];
+const visibleRows = computed(() => receipts.value);
+const countedRows = computed(() => visibleRows.value.filter(receipt => !unpaidStatuses.includes(receipt.paymentStatus)));
+const salesTotal = computed(() => countedRows.value.reduce((sum, receipt) => sum + (Number(receipt.total) || 0), 0));
+/** Money actually in hand: credit and staff meals count only what has been repaid; PayChangu only once it succeeded.
+ *  Meal-card sales were paid at top-up (Finance counts the funding), so counting them here would count that money twice. */
+const receivedTotal = computed(() => countedRows.value.reduce((sum, receipt) => {
+    if (receipt.paymentMethod === 'MEAL_CARD') return sum;
+    if (['CREDIT', 'STAFF_MEAL'].includes(receipt.paymentMethod)) return sum + (Number(receipt.creditPaid) || 0);
+    if (receipt.paymentMethod === 'PAYCHANGU' && receipt.paymentStatus !== 'SUCCEEDED') return sum;
+    return sum + (Number(receipt.total) || 0);
+}, 0));
+const emptyMessage = computed(() => `No recorded ${methodFilter.value ? `${paymentMethodLabel(methodFilter.value)} ` : ''}sales or payment attempts for ${month.value}.`);
 const totalOutstanding = computed(() => creditRows.value.reduce((sum, receipt) => sum + Math.max(0, Number(receipt.creditBalance) || 0), 0));
 const outstandingBills = computed(() => creditRows.value.filter(receipt => Number(receipt.creditBalance) > 0).length);
 
@@ -53,6 +69,7 @@ async function load() {
     const params = new URLSearchParams({ business: props.business });
     if (month.value) params.set('month', month.value);
     if (props.creditsOnly) params.set('creditsOnly', 'true');
+    else if (methodFilter.value) params.set('paymentMethod', methodFilter.value);
     receipts.value = fromApi<Receipt[]>(await api.get(`/${props.section}/payment-history?${params}`, auth.token));
 }
 function openRepayment(receipt: Receipt) {
@@ -74,9 +91,15 @@ async function recordRepayment() {
         await load();
     });
 }
-watch(() => [props.creditsOnly, month.value, props.section, props.business], (current, previous) => {
+watch(() => [props.creditsOnly, month.value, props.section, props.business, methodFilter.value], (current, previous) => {
+    // A section switch can leave a method the new section does not offer; clearing it re-runs this watcher.
+    if (previous && current[2] !== previous[2] && methodFilter.value) {
+        methodFilter.value = '';
+        return;
+    }
     if (previous && current[0] !== previous[0]) {
         month.value = current[0] ? '' : today().slice(0, 7);
+        search.value = '';
         return;
     }
     void run(load);
@@ -92,6 +115,7 @@ watch(() => [props.creditsOnly, month.value, props.section, props.business], (cu
 
     <div class="panel flex flex-wrap items-end justify-between gap-3">
       <label class="field">{{ creditsOnly ? 'Credit sale month · blank shows all dates' : 'Sales month' }}<input v-model="month" class="input" type="month"></label>
+      <label v-if="!creditsOnly" class="field">Payment method<select v-model="methodFilter" class="input"><option value="">All methods</option><option v-for="option in methodOptions" :key="option" :value="option">{{ paymentMethodLabel(option) }}</option></select></label>
       <button v-if="creditsOnly && month" type="button" class="btn-secondary" :disabled="busy" @click="month=''">All dates</button>
       <button class="btn-secondary" :disabled="busy" @click="run(load)">Refresh</button>
     </div>
@@ -108,15 +132,20 @@ watch(() => [props.creditsOnly, month.value, props.section, props.business], (cu
     </template>
 
     <p v-if="error" class="error">{{ error }}</p>
+    <p v-if="!creditsOnly && visibleRows.length" class="text-sm text-ink-muted">
+      <strong class="text-ink">{{ visibleRows.length }}</strong> {{ visibleRows.length === 1 ? 'payment' : 'payments' }}{{ methodFilter ? ` · ${paymentMethodLabel(methodFilter)}` : '' }} · Sales <strong class="tabular text-ink">{{ formatMWK(salesTotal) }}</strong> · Received <strong class="tabular text-ink">{{ formatMWK(receivedTotal) }}</strong>
+      <span v-if="visibleRows.some(receipt => unpaidStatuses.includes(receipt.paymentStatus))"> (failed, cancelled and expired PayChangu attempts are not counted)</span>
+      <span v-if="visibleRows.some(receipt => receipt.paymentMethod === 'MEAL_CARD')" class="block text-xs">Meal-card sales were paid at top-up and are not counted in Received.</span>
+    </p>
 
     <div class="overflow-x-auto">
       <table class="data-table">
         <thead><tr><th>Date / time</th><th>Items</th><th>Payment method</th><th>Status</th><th>Customer / staff</th><th>Cashier</th><th>Amount</th><th v-if="auth.canManage(section)">Action</th></tr></thead>
         <tbody>
-          <tr v-for="receipt in (creditsOnly ? filteredCreditRows : receipts)" :key="receipt.id">
+          <tr v-for="receipt in (creditsOnly ? filteredCreditRows : visibleRows)" :key="receipt.id">
             <td>{{ formatDisplayDate(receipt.date) }}<span class="block text-xs text-ink-muted">{{ receipt.time }}</span></td>
             <td><ul><li v-for="(item, index) in receipt.items" :key="index">{{ item.quantity }} × {{ item.name }} · {{ formatMWK(item.unitPrice) }}</li></ul></td>
-            <td>{{ receipt.paymentMethod.replaceAll('_', ' ') }}</td>
+            <td>{{ paymentMethodLabel(receipt.paymentMethod) }}</td>
             <td>
               <span :class="['SUCCEEDED','COMPLETED','PAID'].includes(receipt.paymentStatus) ? 'text-green-700' : ['FAILED','CANCELLED','EXPIRED'].includes(receipt.paymentStatus) ? 'text-red-700' : 'text-amber-700'">{{ receipt.paymentStatus.replaceAll('_', ' ') }}</span>
               <span v-if="['CREDIT','STAFF_MEAL'].includes(receipt.paymentMethod)" class="block text-xs text-ink-muted">Paid {{ formatMWK(receipt.creditPaid || 0) }} · Due {{ formatMWK(receipt.creditBalance || 0) }}</span>
@@ -134,14 +163,14 @@ watch(() => [props.creditsOnly, month.value, props.section, props.business], (cu
       </table>
     </div>
     <p v-if="creditsOnly && !filteredCreditRows.length && !busy" class="panel text-sm text-ink-muted">{{ search ? 'No credit bills match your search.' : 'No outstanding credit bills for this period.' }}</p>
-    <p v-else-if="!creditsOnly && !receipts.length && !busy" class="panel text-sm text-ink-muted">No recorded sales or payment attempts for {{ month }}.</p>
+    <p v-else-if="!creditsOnly && !visibleRows.length && !busy" class="panel text-sm text-ink-muted">{{ emptyMessage }}</p>
 
     <FormModal v-if="repaymentFor" :title="repaymentFor.paymentMethod === 'STAFF_MEAL' ? 'Record staff meal repayment' : 'Record credit repayment'" :busy="busy" @close="repaymentFor=null">
       <form class="space-y-4" @submit.prevent="recordRepayment">
         <p class="text-sm">{{ repaymentFor.creditCustomer || 'Customer' }} · remaining balance <strong>{{ formatMWK(repaymentFor.creditBalance || 0) }}</strong></p>
         <p class="text-sm text-ink-muted">Recording confirms the money was received. It will be added to income and reduce the outstanding balance.</p>
         <label class="field">Amount received (MWK)<input v-model.number="repaymentAmount" class="input" type="number" min="0.01" :max="repaymentFor.creditBalance || 0" step="0.01" required></label>
-        <label class="field">Payment method<select v-model="repaymentMethod" class="input"><option v-for="method in paymentMethods.filter(method => !['CREDIT','MEAL_CARD','PAYCHANGU'].includes(method))" :key="method" :value="method">{{ method.replaceAll('_',' ') }}</option></select></label>
+        <label class="field">Payment method<select v-model="repaymentMethod" class="input"><option v-for="method in paymentMethods.filter(method => !['CREDIT','MEAL_CARD','PAYCHANGU'].includes(method))" :key="method" :value="method">{{ paymentMethodLabel(method) }}</option></select></label>
         <label class="field">Date received<input v-model="repaymentDate" class="input" type="date" :max="today()" required></label>
         <div class="flex justify-end gap-2"><button type="button" class="btn-secondary" :disabled="busy" @click="repaymentFor=null">Cancel</button><button class="btn" :disabled="busy">{{ busy ? 'Saving…' : 'Confirm repayment' }}</button></div>
       </form>
