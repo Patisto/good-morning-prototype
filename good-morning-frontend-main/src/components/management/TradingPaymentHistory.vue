@@ -24,6 +24,8 @@ type Receipt = {
     failureReason: string | null;
     cashier: string;
     creditCustomer: string | null;
+    customerName: string | null;
+    customerType: 'CREDIT' | 'STAFF' | 'MEAL_CARD' | 'WALK_IN';
     creditBalance: number | null;
     creditPaid: number | null;
     items: { name: string; quantity: number; unitPrice: number }[];
@@ -50,7 +52,11 @@ const filteredCreditRows = computed(() => {
 });
 /** Failed, cancelled or expired PayChangu attempts are listed but no money was received. */
 const unpaidStatuses = ['FAILED', 'CANCELLED', 'EXPIRED'];
-const visibleRows = computed(() => receipts.value);
+const customerLabel = (receipt: Receipt) => receipt.customerType === 'WALK_IN' ? 'Walk-in customer' : receipt.customerName || receipt.creditCustomer || 'Walk-in customer';
+const visibleRows = computed(() => {
+    const term = search.value.trim().toLowerCase();
+    return term ? receipts.value.filter(receipt => `${customerLabel(receipt)} ${receipt.cashier} ${receipt.items.map(item => item.name).join(' ')}`.toLowerCase().includes(term)) : receipts.value;
+});
 const countedRows = computed(() => visibleRows.value.filter(receipt => !unpaidStatuses.includes(receipt.paymentStatus)));
 const salesTotal = computed(() => countedRows.value.reduce((sum, receipt) => sum + (Number(receipt.total) || 0), 0));
 /** Money actually in hand: credit and staff meals count only what has been repaid; PayChangu only once it succeeded.
@@ -61,7 +67,8 @@ const receivedTotal = computed(() => countedRows.value.reduce((sum, receipt) => 
     if (receipt.paymentMethod === 'PAYCHANGU' && receipt.paymentStatus !== 'SUCCEEDED') return sum;
     return sum + (Number(receipt.total) || 0);
 }, 0));
-const emptyMessage = computed(() => `No recorded ${methodFilter.value ? `${paymentMethodLabel(methodFilter.value)} ` : ''}sales or payment attempts for ${month.value}.`);
+const emptyMessage = computed(() => search.value.trim() ? 'No payments match your search.'
+    : `No recorded ${methodFilter.value ? `${paymentMethodLabel(methodFilter.value)} ` : ''}sales or payment attempts for ${month.value}.`);
 const totalOutstanding = computed(() => creditRows.value.reduce((sum, receipt) => sum + Math.max(0, Number(receipt.creditBalance) || 0), 0));
 const outstandingBills = computed(() => creditRows.value.filter(receipt => Number(receipt.creditBalance) > 0).length);
 
@@ -116,6 +123,7 @@ watch(() => [props.creditsOnly, month.value, props.section, props.business, meth
     <div class="panel flex flex-wrap items-end justify-between gap-3">
       <label class="field">{{ creditsOnly ? 'Credit sale month · blank shows all dates' : 'Sales month' }}<input v-model="month" class="input" type="month"></label>
       <label v-if="!creditsOnly" class="field">Payment method<select v-model="methodFilter" class="input"><option value="">All methods</option><option v-for="option in methodOptions" :key="option" :value="option">{{ paymentMethodLabel(option) }}</option></select></label>
+      <label v-if="!creditsOnly" class="field min-w-56 flex-1">Search customer, item, or cashier<input v-model="search" class="input" type="search" placeholder="Start typing to filter payments"></label>
       <button v-if="creditsOnly && month" type="button" class="btn-secondary" :disabled="busy" @click="month=''">All dates</button>
       <button class="btn-secondary" :disabled="busy" @click="run(load)">Refresh</button>
     </div>
@@ -140,7 +148,7 @@ watch(() => [props.creditsOnly, month.value, props.section, props.business, meth
 
     <div class="overflow-x-auto">
       <table class="data-table">
-        <thead><tr><th>Date / time</th><th>Items</th><th>Payment method</th><th>Status</th><th>Customer / staff</th><th>Cashier</th><th>Amount</th><th v-if="auth.canManage(section)">Action</th></tr></thead>
+        <thead><tr><th>Date / time</th><th>Items</th><th>Payment method</th><th>Status</th><th>Customer</th><th>Cashier</th><th>Amount</th><th v-if="auth.canManage(section)">Action</th></tr></thead>
         <tbody>
           <tr v-for="receipt in (creditsOnly ? filteredCreditRows : visibleRows)" :key="receipt.id">
             <td>{{ formatDisplayDate(receipt.date) }}<span class="block text-xs text-ink-muted">{{ receipt.time }}</span></td>
@@ -151,7 +159,10 @@ watch(() => [props.creditsOnly, month.value, props.section, props.business, meth
               <span v-if="['CREDIT','STAFF_MEAL'].includes(receipt.paymentMethod)" class="block text-xs text-ink-muted">Paid {{ formatMWK(receipt.creditPaid || 0) }} · Due {{ formatMWK(receipt.creditBalance || 0) }}</span>
               <span v-if="receipt.failureReason" class="block max-w-48 text-xs text-ink-muted">{{ receipt.failureReason }}</span>
             </td>
-            <td>{{ receipt.creditCustomer || '—' }}</td>
+            <td>
+              <span v-if="receipt.customerType === 'WALK_IN'" class="text-ink-muted">Walk-in customer</span>
+              <template v-else>{{ customerLabel(receipt) }}<span v-if="receipt.customerType === 'STAFF'" class="ml-1 rounded bg-primary-light px-1.5 py-0.5 text-xs font-medium text-primary-dark">Staff</span></template>
+            </td>
             <td>{{ receipt.cashier }}</td>
             <td class="font-semibold">{{ formatMWK(receipt.total) }}</td>
             <td v-if="auth.canManage(section)">

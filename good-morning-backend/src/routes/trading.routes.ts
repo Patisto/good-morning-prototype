@@ -45,7 +45,10 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
         const creditsOnly=req.query.creditsOnly==='true';
         const paymentMethod=parsePaymentHistoryMethod(section,req.query.paymentMethod);
         check(paymentMethod!==undefined,'Choose a supported payment method.');
-        const result=await pool.query(`SELECT s.id,s.business,s.date,s.time,s.total,s.payment_method,s.cashier,COALESCE(s.credit_customer,(SELECT st.name FROM restaurant_staff st WHERE st.id=s.restaurant_staff_id)) AS credit_customer,s.created_at,
+        const result=await pool.query(`SELECT s.id,s.business,s.date,s.time,s.total,s.payment_method,s.cashier,COALESCE(s.credit_customer,st.name) AS credit_customer,s.created_at,
+          CASE s.payment_method WHEN 'CREDIT' THEN COALESCE(s.credit_customer,st.name) WHEN 'STAFF_MEAL' THEN COALESCE(st.name,s.credit_customer) WHEN 'MEAL_CARD' THEN mc.customer_name END AS customer_name,
+          CASE WHEN s.payment_method='CREDIT' THEN 'CREDIT' WHEN s.payment_method='STAFF_MEAL' THEN 'STAFF'
+            WHEN s.payment_method='MEAL_CARD' AND NULLIF(TRIM(mc.customer_name),'') IS NOT NULL THEN 'MEAL_CARD' ELSE 'WALK_IN' END::text AS customer_type,
           CASE WHEN s.payment_method NOT IN ('CREDIT','STAFF_MEAL') THEN 'COMPLETED'
             WHEN COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0)>=s.total THEN 'PAID'
             WHEN COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0)>0 THEN 'PARTIALLY_PAID'
@@ -54,16 +57,20 @@ export function tradingRouter(section: 'restaurant' | 'grocery') {
           GREATEST(s.total-COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0),0) AS credit_balance,
           COALESCE((SELECT SUM(cr.amount) FROM trading_credit_receipts cr WHERE cr.sale_id=s.id),0) AS credit_paid,
           COALESCE(json_agg(json_build_object('name',i.name,'quantity',i.quantity,'unitPrice',i.unit_price)) FILTER(WHERE i.id IS NOT NULL),'[]') AS items
-          FROM sales s LEFT JOIN sale_items i ON i.sale_id=s.id WHERE s.business=$1 AND s.payment_method<>'PAYCHANGU'
+          FROM sales s LEFT JOIN sale_items i ON i.sale_id=s.id
+            LEFT JOIN restaurant_staff st ON st.id=s.restaurant_staff_id
+            LEFT JOIN restaurant_meal_cards mc ON mc.id=s.meal_card_id
+          WHERE s.business=$1 AND s.payment_method<>'PAYCHANGU'
             AND (NOT $3::boolean OR s.payment_method IN ('CREDIT','STAFF_MEAL'))
             AND ($2::text IS NULL OR to_char(s.date,'YYYY-MM')=$2)
             AND ($4::text IS NULL OR s.payment_method=$4)
-          GROUP BY s.id
+          GROUP BY s.id,st.name,mc.customer_name
           UNION ALL
           SELECT COALESCE(a.sale_id,a.id) AS id,a.business,
             COALESCE((a.paid_at AT TIME ZONE 'Africa/Blantyre')::date,(a.created_at AT TIME ZONE 'Africa/Blantyre')::date) AS date,
             COALESCE(to_char(a.paid_at AT TIME ZONE 'Africa/Blantyre','HH24:MI'),to_char(a.created_at AT TIME ZONE 'Africa/Blantyre','HH24:MI')) AS time,
             a.amount AS total,'PAYCHANGU'::text AS payment_method,a.cashier,NULL::text AS credit_customer,a.created_at,
+            NULL::text AS customer_name,'WALK_IN'::text AS customer_type,
             a.status AS payment_status,a.failure_reason,NULL::numeric AS credit_balance,NULL::numeric AS credit_paid,
             COALESCE((SELECT json_agg(json_build_object('name',si.name,'quantity',si.quantity,'unitPrice',si.unit_price)) FROM sale_items si WHERE si.sale_id=a.sale_id),a.items::json) AS items
           FROM ${section === 'grocery' ? 'grocery_payment_attempts' : 'restaurant_payment_attempts'} a
