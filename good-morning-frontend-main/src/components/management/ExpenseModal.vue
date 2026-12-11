@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth';
 import { useTask } from '@/composables/useTask';
 import FormModal from '@/components/ui/FormModal.vue';
-import { businessName, paymentMethods, today, type Business, type PaymentMethod } from '@/types';
+import { businessName, paymentMethodLabel, paymentMethods, today, type Business, type PaymentMethod } from '@/types';
 const props = defineProps<{
     businesses: Business[];
     business?: Business;
@@ -17,7 +17,16 @@ const emit = defineEmits<{
 }>();
 const auth = useAuthStore(), { busy, error, run } = useTask();
 const options = props.businesses.filter(b => b !== 'RESTAURANT');
-const form = ref({ description: '', amount: null as number | null, business: props.business && props.business !== 'RESTAURANT' && options.includes(props.business) ? props.business : options[0], date: today(), paymentMethod: 'CASH' as PaymentMethod, notes: '' });
+// "All businesses" is input only: the server stores one equal share per business. GENERAL is the unallocated bucket, so it is not part of the split.
+const allTargets = options.filter(b => b !== 'GENERAL');
+const canShare = allTargets.length > 1;
+const form = ref({ description: '', amount: null as number | null, business: (props.business && props.business !== 'RESTAURANT' && options.includes(props.business) ? props.business : options[0]) as Business | 'ALL', date: today(), paymentMethod: 'CASH' as PaymentMethod, notes: '' });
+/** Mirrors the server split: equal shares to 2 decimals, rounding remainder on the first business. */
+const shares = computed(() => {
+    const cents = Math.round((form.value.amount || 0) * 100), base = Math.floor(cents / allTargets.length);
+    return allTargets.map((business, index) => ({ business, amount: (base + (index === 0 ? cents - base * allTargets.length : 0)) / 100 }));
+});
+const money = (amount: number) => `MWK ${amount.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
 async function save() {
     await run(async () => { await api.post('/expenses', form.value, auth.token); emit('saved'); emit('close'); });
 }
@@ -36,11 +45,17 @@ async function save() {
         <label class="field">
           Business
           <select v-model="form.business" class="input" required>
+            <option v-if="canShare" value="ALL">
+              All businesses
+            </option>
             <option v-for="business in options" :key="business" :value="business">
               {{ businessName(business) }}
             </option>
           </select>
         </label>
+        <p v-if="form.business === 'ALL'" class="text-sm text-ink-muted sm:col-span-2">
+          {{ form.amount ? `${money(form.amount)} will be split equally: ${shares.map(share => `${businessName(share.business)} ${money(share.amount)}`).join(' · ')}` : `The amount will be split equally across ${allTargets.map(businessName).join(', ')}.` }}
+        </p>
         <label class="field">
           Amount (MWK)
           <input v-model.number="form.amount" class="input" type="number" min="0.01" step="0.01" required />
@@ -53,7 +68,7 @@ async function save() {
           Payment method
           <select v-model="form.paymentMethod" class="input">
             <option v-for="method in paymentMethods" :key="method" :value="method">
-              {{ method.replaceAll('_',' ') }}
+              {{ paymentMethodLabel(method) }}
             </option>
           </select>
         </label>

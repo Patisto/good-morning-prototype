@@ -359,6 +359,9 @@ ALTER TABLE sales ADD CONSTRAINT sales_business_check CHECK (business IN ('RESTA
 ALTER TABLE sales ADD COLUMN IF NOT EXISTS inventory_tracked boolean NOT NULL DEFAULT false;
 ALTER TABLE expenses DROP CONSTRAINT IF EXISTS expenses_business_check;
 ALTER TABLE expenses ADD CONSTRAINT expenses_business_check CHECK (business IN ('HOSTEL','RESTAURANT','RESTAURANT_A','RESTAURANT_B','GROCERY','GENERAL'));
+-- Rows created together from one "All businesses" expense share a group id; ALL itself is never stored as a business.
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS expense_group_id uuid;
+CREATE INDEX IF NOT EXISTS idx_expenses_group ON expenses(expense_group_id) WHERE expense_group_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_stock_product_date ON stock_entries(product_id,date);
 CREATE INDEX IF NOT EXISTS idx_product_business ON business_products(business) WHERE archived_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_sale_items_item ON sale_items(item_id);
