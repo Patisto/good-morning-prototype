@@ -2,7 +2,7 @@
 import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue';
 import { useTrading } from '@/composables/useTrading';
 import { useAuthStore } from '@/stores/auth';
-import { businessName, formatMWK, formatDisplayDate, formatDisplayDateTime, today, type Product, type PaymentMethod, type Sale } from '@/types';
+import { businessName, formatMWK, formatDisplayDate, formatDisplayDateTime, paymentMethodLabel, salePaymentMethods as salePaymentMethodsFor, today, type Product, type PaymentMethod, type Sale } from '@/types';
 import ProductEditorModal from './ProductEditorModal.vue';
 import ReasonModal from '@/components/ui/ReasonModal.vue';
 import FormModal from '@/components/ui/FormModal.vue';
@@ -89,7 +89,7 @@ const saleDisabledReason = computed(() => busy.value ? 'Please wait for the curr
                         : paymentMethod.value === 'CREDIT' && !creditCustomer.value.trim() ? 'Enter the customer name for this credit sale.'
                             : paymentMethod.value === 'STAFF_MEAL' && !selectedStaffId.value ? 'Select the staff member who ate.' : '');
 const canSell = computed(() => auth.role !== 'ACCOUNTANT' && date.value === today());
-const salePaymentMethods = computed(() => props.section === 'restaurant' ? ['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','CREDIT','MEAL_CARD','STAFF_MEAL','PAYCHANGU'] : ['CASH','AIRTEL_MONEY','TNM_MPAMBA','BANK','CREDIT','PAYCHANGU']);
+const salePaymentMethods = computed(() => salePaymentMethodsFor(props.section));
 const selectedMealCard = computed(() => mealCards.value.find(card => card.id === selectedMealCardId.value));
 const selectedRestaurantStaff = computed(() => restaurantStaff.value.find(staff => staff.id === selectedStaffId.value));
 function closePaymentScreen(){if(paymentPollTimer)clearInterval(paymentPollTimer);paymentPollTimer=undefined;paymentSession.value=null;cart.value=[];selectedMealCardId.value='';creditCustomer.value='';cashReceived.value=null;}
@@ -343,7 +343,7 @@ onUnmounted(() => window.removeEventListener('keydown', searchShortcut));
           <p v-if="!cart.length" class="text-sm text-ink-muted">
             Select an item to start a sale.
           </p>
-          <fieldset class="space-y-2"><legend class="text-sm font-medium">Payment method</legend><div class="grid grid-cols-2 gap-2 sm:grid-cols-3"> <button v-for="m in salePaymentMethods" :key="m" type="button" class="min-h-11 rounded-md border px-3 text-sm font-medium" :class="paymentMethod===m ? 'border-primary bg-primary-light text-primary-dark' : 'border-line bg-surface'" :aria-pressed="paymentMethod===m" @click="paymentMethod=m as PaymentMethod">{{ m === 'CREDIT' ? 'Credit' : m === 'MEAL_CARD' ? 'Meal card' : m === 'STAFF_MEAL' ? 'Staff meal' : m.replaceAll('_',' ') }}</button></div></fieldset>
+          <fieldset class="space-y-2"><legend class="text-sm font-medium">Payment method</legend><div class="grid grid-cols-2 gap-2 sm:grid-cols-3"> <button v-for="m in salePaymentMethods" :key="m" type="button" class="min-h-11 rounded-md border px-3 text-sm font-medium" :class="paymentMethod===m ? 'border-primary bg-primary-light text-primary-dark' : 'border-line bg-surface'" :aria-pressed="paymentMethod===m" @click="paymentMethod=m">{{ paymentMethodLabel(m) }}</button></div></fieldset>
           <label v-if="paymentMethod === 'CREDIT'" class="field">Customer name for credit
             <input v-model="creditCustomer" class="input" required maxlength="500" placeholder="Who will pay later?">
           </label>
